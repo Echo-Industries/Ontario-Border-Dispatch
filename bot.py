@@ -81,13 +81,42 @@ HTTP_TIMEOUT = aiohttp.ClientTimeout(total=10)
 # shutting down (same bot tokens) is gone and cannot fight over the voice session.
 VOICE_STARTUP_DELAY = float(os.getenv("VOICE_STARTUP_DELAY", "20"))
 
-# --- Discord <-> ER:LC account links (persisted). On Railway, mount a volume and set DATA_DIR to it. ---
-DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
+# --- Discord <-> ER:LC account links and callsign state ---
+RAILWAY_VOLUME_MOUNT_PATH = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+RAILWAY_DEPLOYED = bool(
+    os.getenv("RAILWAY_PROJECT_ID")
+    or os.getenv("RAILWAY_ENVIRONMENT")
+    or os.getenv("RAILWAY_DEPLOYMENT_ID")
+)
+LEGACY_DATA_DIR = BASE_DIR / "data"
+DEFAULT_DATA_DIR = (
+    RAILWAY_VOLUME_MOUNT_PATH
+    or ("/data" if RAILWAY_DEPLOYED else str(LEGACY_DATA_DIR))
+)
+DATA_DIR = Path(os.getenv("DATA_DIR") or DEFAULT_DATA_DIR)
 LINKS_PATH = DATA_DIR / "links.json"
 CALLSIGN_STATE_PATH = DATA_DIR / "callsign_state.json"
 _links = {}          # discord_id (str) -> ER:LC username
 _pending_links = {}  # discord_id (str) -> {"name", "code", "expires", "created", "attempts"}
 _managed_callsigns = {}  # discord_id (str) -> previous Discord server nickname
+
+
+def migrate_legacy_state():
+    if DATA_DIR.resolve() == LEGACY_DATA_DIR.resolve():
+        return
+    for filename in ("links.json", "callsign_state.json"):
+        source = LEGACY_DATA_DIR / filename
+        destination = DATA_DIR / filename
+        if destination.exists() or not source.exists():
+            continue
+        temporary = destination.with_suffix(".migration")
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, temporary)
+            os.replace(temporary, destination)
+            print(f"[STATE] Migrated {filename} to {DATA_DIR}.")
+        except OSError as e:
+            print(f"[STATE ERROR] Could not migrate {filename} to {destination}: {e}")
 
 
 def load_links():
@@ -114,6 +143,7 @@ def save_links():
         return False
 
 
+migrate_legacy_state()
 load_links()
 
 
@@ -1573,6 +1603,9 @@ async def main():
         logging.getLogger("discord.voice_state").setLevel(logging.DEBUG)
         logging.getLogger("discord.voice_client").setLevel(logging.DEBUG)
     print(f"[STARTUP] deployment={os.getenv('RAILWAY_DEPLOYMENT_ID', 'local')} replica={os.getenv('RAILWAY_REPLICA_ID', '-')}")
+    print(f"[STARTUP] State directory: {DATA_DIR}")
+    if RAILWAY_DEPLOYED and not RAILWAY_VOLUME_MOUNT_PATH:
+        print("[STARTUP] WARNING: No Railway volume detected. Mount a volume at /data for persistent state.")
     if not shutil.which("ffmpeg"):
         print("[STARTUP] CRITICAL: ffmpeg not found on PATH. No audio will play.")
     for var, val in (("MAIN_BOT_TOKEN", MAIN_BOT_TOKEN), ("ERLC_SERVER_KEY", ERLC_SERVER_KEY), ("MELONLY_API_KEY", MELONLY_API_KEY)):

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#07131c">
     <meta name="description" content="Ontario Border Roleplay's dispatch network and ER:LC call routing service.">
+    <link rel="icon" type="image/jpeg" href="/Ontario%20Border%20Dispatch%20Logo.jpg">
     <title>Ontario Border Dispatch</title>
     <style>
         :root {
@@ -55,6 +56,12 @@
             align-items: center;
         }
 
+        .topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
         .topbar {
             justify-content: space-between;
             gap: 20px;
@@ -86,6 +93,61 @@
             border-radius: 50%;
             background: var(--mint);
             animation: pulse 2s ease-in-out infinite;
+        }
+
+        .info-button {
+            position: relative;
+            display: grid;
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            place-items: center;
+            border: 1px solid rgba(115, 224, 192, .32);
+            border-radius: 50%;
+            background: rgba(115, 224, 192, .07);
+            color: var(--mint);
+            font: inherit;
+            font-size: .82rem;
+            font-weight: 700;
+            cursor: help;
+        }
+
+        .info-button:hover, .info-button:focus-visible {
+            border-color: var(--mint);
+            outline: 2px solid rgba(115, 224, 192, .25);
+            outline-offset: 3px;
+        }
+
+        .info-tooltip {
+            position: absolute;
+            z-index: 5;
+            top: calc(100% + 12px);
+            right: 0;
+            width: 260px;
+            max-width: calc(100vw - 32px);
+            padding: 12px 14px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: #10232e;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, .35);
+            color: var(--text);
+            font-size: .78rem;
+            font-weight: 450;
+            letter-spacing: normal;
+            line-height: 1.55;
+            text-align: left;
+            text-transform: none;
+            visibility: hidden;
+            opacity: 0;
+            transform: translateY(-4px);
+            transition: opacity .18s ease, transform .18s ease, visibility .18s ease;
+        }
+
+        .info-button:hover .info-tooltip,
+        .info-button:focus-visible .info-tooltip {
+            visibility: visible;
+            opacity: 1;
+            transform: translateY(0);
         }
 
         main { padding: clamp(52px, 9vw, 104px) 0 70px; }
@@ -291,7 +353,13 @@
     <div class="page">
         <header class="topbar">
             <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Ontario Border Roleplay</div>
-            <div class="status"><span class="status-dot" aria-hidden="true"></span>ER:LC · Dispatch</div>
+            <div class="topbar-actions">
+                <div class="status"><span class="status-dot" aria-hidden="true"></span>ER:LC · Dispatch</div>
+                <button class="info-button" type="button" aria-label="About this page" aria-describedby="page-info" title="About this page">
+                    <span aria-hidden="true">i</span>
+                    <span class="info-tooltip" id="page-info" role="tooltip">This page supports API routing for Ontario Border Dispatch. It receives ER:LC webhooks and routes call details to the appropriate departments.</span>
+                </button>
+            </div>
         </header>
 
         <main>
