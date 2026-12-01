@@ -16,6 +16,7 @@ import time
 import uuid
 import base64
 from pathlib import Path
+from urllib.parse import urlsplit
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
 from gtts import gTTS
@@ -67,6 +68,7 @@ ALLOWED_COMMAND_CHANNELS = [
 ]
 
 MELONLY_API_URL = "https://api.melonly.xyz/api/v1"
+MELONLY_VERIFICATION_API_URL = "https://api.melonly.com/api/v1/verification"
 ERLC_API_URL = "https://api.erlc.gg/v2/server"
 # ER:LC v2 only includes the player list when Players=true is requested.
 ERLC_PLAYERS_URL = f"{ERLC_API_URL}?Players=true"
@@ -82,8 +84,10 @@ VOICE_STARTUP_DELAY = float(os.getenv("VOICE_STARTUP_DELAY", "20"))
 # --- Discord <-> ER:LC account links (persisted). On Railway, mount a volume and set DATA_DIR to it. ---
 DATA_DIR = Path(os.getenv("DATA_DIR", str(BASE_DIR / "data")))
 LINKS_PATH = DATA_DIR / "links.json"
+CALLSIGN_STATE_PATH = DATA_DIR / "callsign_state.json"
 _links = {}          # discord_id (str) -> ER:LC username
 _pending_links = {}  # discord_id (str) -> {"name", "code", "expires", "created", "attempts"}
+_managed_callsigns = {}  # discord_id (str) -> previous Discord server nickname
 
 
 def load_links():
@@ -104,11 +108,43 @@ def save_links():
         tmp = LINKS_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(_links, indent=2), encoding="utf-8")
         os.replace(tmp, LINKS_PATH)
+        return True
     except Exception as e:
         print(f"[LINKS ERROR] Could not save links: {e}")
+        return False
 
 
 load_links()
+
+
+def load_callsign_state():
+    global _managed_callsigns
+    try:
+        state = json.loads(CALLSIGN_STATE_PATH.read_text(encoding="utf-8"))
+        _managed_callsigns = {
+            str(discord_id): nickname
+            for discord_id, nickname in state.items()
+            if nickname is None or isinstance(nickname, str)
+        }
+        print(f"[CALLSIGN] Loaded {len(_managed_callsigns)} managed nickname(s).")
+    except FileNotFoundError:
+        _managed_callsigns = {}
+    except Exception as e:
+        print(f"[CALLSIGN ERROR] Could not read {CALLSIGN_STATE_PATH}: {e}")
+        _managed_callsigns = {}
+
+
+def save_callsign_state():
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = CALLSIGN_STATE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_managed_callsigns, indent=2), encoding="utf-8")
+        os.replace(tmp, CALLSIGN_STATE_PATH)
+    except Exception as e:
+        print(f"[CALLSIGN ERROR] Could not save nickname state: {e}")
+
+
+load_callsign_state()
 
 
 # --- TTS ---
@@ -298,6 +334,8 @@ async def _refresh_melonly_snapshot(session):
 
 
 async def fetch_melonly_username(discord_id: int):
+    if not MELONLY_API_KEY:
+        return None
     key = str(discord_id)
     if time.monotonic() < _melonly_unusable_until:
         return None
@@ -310,15 +348,19 @@ async def fetch_melonly_username(discord_id: int):
 
         username = None
         try:
-            async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
-                # 1. Direct lookup by Discord ID
-                data = await _melonly_get(session, f"/server/members/discord/{key}")
-                rec = _unwrap(data) if data is not None else None
-                if isinstance(rec, list):
-                    rec = next((r for r in rec if extract_discord_id(r) == key), None)
-                username = extract_roblox_username(rec)
+            profile = await fetch_melonly_profile(discord_id)
+            if profile:
+                username = profile["username"]
 
-                # 2. Fall back to scanning the member list and matching Discord IDs ourselves
+            async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+                # Legacy member lookup remains a fallback for existing Melonly server records.
+                if not username:
+                    data = await _melonly_get(session, f"/server/members/discord/{key}")
+                    rec = _unwrap(data) if data is not None else None
+                    if isinstance(rec, list):
+                        rec = next((r for r in rec if extract_discord_id(r) == key), None)
+                    username = extract_roblox_username(rec)
+
                 if not username:
                     if time.monotonic() - _melonly_snapshot["ts"] > MELONLY_TTL_FOUND or key not in _melonly_snapshot["map"]:
                         if time.monotonic() - _melonly_snapshot["ts"] > MELONLY_TTL_MISSING:
@@ -330,6 +372,42 @@ async def fetch_melonly_username(discord_id: int):
 
         _melonly_cache[key] = (time.monotonic(), username)
         return username
+
+
+async def fetch_melonly_profile(discord_id: int):
+    """Fetches the Roblox account Melonly has verified for this Discord user."""
+    if not MELONLY_API_KEY:
+        return None
+
+    url = f"{MELONLY_VERIFICATION_API_URL}/discord/{discord_id}/roblox"
+    headers = {"Authorization": f"Bearer {MELONLY_API_KEY}"}
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+            async with session.get(url, headers=headers) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    print(f"[MELONLY] Verified Roblox lookup returned HTTP {response.status}.")
+                    return None
+                payload = await response.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+        print(f"[MELONLY] Verified Roblox lookup failed: {type(e).__name__}: {e}")
+        return None
+
+    data = _unwrap(payload)
+    if not isinstance(data, dict):
+        return None
+    username = _str(data.get("name") or data.get("preferredUsername"))
+    roblox_id = str(data.get("robloxId") or "").strip()
+    if not username or not roblox_id.isdigit():
+        return None
+
+    return {
+        "username": username,
+        "roblox_id": roblox_id,
+        "headshot_url": _safe_roblox_image_url(data.get("headShotImage")),
+        "source": "melonly",
+    }
 
 
 # --- Combined Lookup ---
@@ -365,7 +443,7 @@ async def fetch_user_game_data(member: discord.Member):
                 return _player_dict(p), "success"
         return None, "not_in_game"
 
-    # 2. Melonly (currently exposes no Roblox data, but kept in case that changes)
+    # 2. Melonly's verified Discord-to-Roblox account mapping
     roblox_username = await fetch_melonly_username(member.id)
 
     if roblox_username:
@@ -387,7 +465,7 @@ async def fetch_user_game_data(member: discord.Member):
 # --- In-Game PM Utility ---
 async def send_in_game_pm(player_name: str, message: str):
     if not ERLC_SERVER_KEY:
-        return
+        return False
     try:
         async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
             headers = {"server-key": ERLC_SERVER_KEY, "Content-Type": "application/json"}
@@ -395,10 +473,12 @@ async def send_in_game_pm(player_name: str, message: str):
             async with session.post(f"{ERLC_API_URL}/command", headers=headers, json=payload) as resp:
                 if resp.status == 200:
                     print(f"[API] Sent in-game PM to {player_name}")
+                    return True
                 else:
                     print(f"[API ERROR] Failed PM to {player_name}. HTTP {resp.status}")
     except Exception as e:
         print(f"[API ERROR] PM exception: {e}")
+    return False
 
 
 # --- Worker Bot Class ---
@@ -543,11 +623,11 @@ class MainBot(commands.Bot):
         self.warning_lock = asyncio.Lock()
         self.syncing = set()
         self._announced = False
-        self._nick_warned = {}
 
     async def setup_hook(self):
         await self.tree.sync()
         self.auto_sync_loop.start()
+        self.callsign_sync_loop.start()
         self.waiting_room_timeout_loop.start()
         self.team_monitor_loop.start()
 
@@ -659,6 +739,47 @@ class MainBot(commands.Bot):
         finally:
             self.syncing.discard(member.id)
 
+    async def set_callsign_nickname(self, member, callsign):
+        member_id = str(member.id)
+        new_nick = f"{callsign} | {member.name}"[:32]
+        if member.nick == new_nick:
+            return
+
+        if member_id not in _managed_callsigns:
+            previous_nick = member.nick
+            linked_name = _links.get(member_id)
+            if linked_name and previous_nick == f"{callsign} | {linked_name}"[:32]:
+                previous_nick = None
+            _managed_callsigns[member_id] = previous_nick
+            save_callsign_state()
+        try:
+            await member.edit(nick=new_nick, reason="ER:LC callsign sync")
+            print(f"[CALLSIGN] Updated {member.name} to {new_nick}")
+        except discord.Forbidden:
+            if _managed_callsigns.get(member_id) == member.nick:
+                _managed_callsigns.pop(member_id, None)
+                save_callsign_state()
+            print(f"[CALLSIGN] Cannot edit {member.name}: bot role is too low.")
+        except discord.HTTPException as e:
+            print(f"[CALLSIGN ERROR] Nickname edit failed for {member.name}: {e}")
+
+    async def restore_callsign_nickname(self, member):
+        member_id = str(member.id)
+        if member_id not in _managed_callsigns:
+            return
+        previous_nick = _managed_callsigns[member_id]
+        if member.nick != previous_nick:
+            try:
+                await member.edit(nick=previous_nick, reason="ER:LC player left")
+            except discord.Forbidden:
+                print(f"[CALLSIGN] Cannot restore {member.name}: bot role is too low.")
+                return
+            except discord.HTTPException as e:
+                print(f"[CALLSIGN ERROR] Nickname restore failed for {member.name}: {e}")
+                return
+        _managed_callsigns.pop(member_id, None)
+        save_callsign_state()
+
     async def _sync_member_rto(self, member, waiting_room):
         data, status = await fetch_user_game_data(member)
 
@@ -673,7 +794,7 @@ class MainBot(commands.Bot):
                 "Attention player: We could not match your Discord account to a player in the game. Join the game on the correct team, then use the link command in the bot channel.")
             return
 
-        team, callsign, username = data["team"].lower(), data["callsign"], data["username"]
+        team, callsign = data["team"].lower(), data["callsign"]
 
         if not any(k in team for k in EMERGENCY_TEAMS):
             await self.kick_to_waiting_room(
@@ -684,19 +805,7 @@ class MainBot(commands.Bot):
                 member, waiting_room, "Dropped callsign",
                 "Attention unit: Please set your in-game callsign before entering RTO.")
         else:
-            new_nick = f"{callsign} | {username}"[:32]  # Discord nickname limit
-            if member.nick != new_nick:
-                try:
-                    await member.edit(nick=new_nick, reason="Callsign sync")
-                    print(f"[SYNC UPDATE] Updated {member.name} to {new_nick}")
-                except discord.Forbidden:
-                    # Verified, on-team and in game: never kick over a nickname the bot can't change.
-                    print(f"[SYNC] Cannot edit {member.name}: higher role than the bot (or server owner).")
-                    if time.monotonic() - self._nick_warned.get(member.id, 0) > 600:
-                        self._nick_warned[member.id] = time.monotonic()
-                        await send_in_game_pm(username, f"DISPATCH: I cannot change your Discord nickname. Please set it manually to: {new_nick}")
-                except discord.HTTPException as e:
-                    print(f"[SYNC ERROR] Nickname edit failed for {member.name}: {e}")
+            await self.set_callsign_nickname(member, callsign)
 
     @tasks.loop(seconds=60)
     async def auto_sync_loop(self):
@@ -714,7 +823,32 @@ class MainBot(commands.Bot):
         except Exception as e:
             print(f"[LOOP ERROR] auto_sync_loop: {e}")
 
+    @tasks.loop(seconds=15)
+    async def callsign_sync_loop(self):
+        try:
+            players = await fetch_erlc_players()
+            if players is None:
+                return
+            live_players = {
+                parse_player_name(player).casefold(): player
+                for player in players
+            }
+            for guild in self.guilds:
+                for member in guild.members:
+                    if member.bot:
+                        continue
+                    linked_name = _links.get(str(member.id))
+                    player = live_players.get(linked_name.casefold()) if linked_name else None
+                    callsign = player.get("Callsign") if player else None
+                    if callsign:
+                        await self.set_callsign_nickname(member, callsign)
+                    else:
+                        await self.restore_callsign_nickname(member)
+        except Exception as e:
+            print(f"[LOOP ERROR] callsign_sync_loop: {type(e).__name__}: {e}")
+
     @auto_sync_loop.before_loop
+    @callsign_sync_loop.before_loop
     @team_monitor_loop.before_loop
     @waiting_room_timeout_loop.before_loop
     async def before_loops(self):
@@ -792,36 +926,332 @@ def _wrong_channel_msg():
     return f"❌ Commands can only be used in designated bot channels (e.g., <#{ALLOWED_COMMAND_CHANNELS[0]}>)."
 
 
-@main_bot.tree.command(name="link", description="Link your Discord account to your in-game ER:LC username")
-@app_commands.describe(username="Your exact in-game (Roblox) username. You must be in the ER:LC server right now.")
-async def link_cmd(interaction: discord.Interaction, username: str):
-    if interaction.channel_id not in ALLOWED_COMMAND_CHANNELS:
-        await interaction.response.send_message(_wrong_channel_msg(), ephemeral=True)
-        return
-    await interaction.response.defer(ephemeral=True)
-    uid = str(interaction.user.id)
+def _safe_roblox_image_url(value):
+    image_url = _str(value)
+    if not image_url:
+        return None
+    parsed_url = urlsplit(image_url)
+    if parsed_url.scheme != "https" or not (
+        parsed_url.hostname == "rbxcdn.com"
+        or (parsed_url.hostname and parsed_url.hostname.endswith(".rbxcdn.com"))
+    ):
+        return None
+    return image_url
 
-    pending = _pending_links.get(uid)
+
+async def fetch_roblox_profile(query):
+    query = query.strip()
+    if not query or len(query) > 20:
+        return None
+
+    async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+        if query.isdecimal():
+            endpoint = f"https://users.roblox.com/v1/users/{query}"
+            async with session.get(endpoint) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    raise RuntimeError(f"Roblox user lookup returned HTTP {response.status}.")
+                user = await response.json(content_type=None)
+        else:
+            endpoint = "https://users.roblox.com/v1/usernames/users"
+            async with session.post(
+                endpoint,
+                json={"usernames": [query], "excludeBannedUsers": True},
+            ) as response:
+                if response.status != 200:
+                    raise RuntimeError(f"Roblox username lookup returned HTTP {response.status}.")
+                results = await response.json(content_type=None)
+            users = results.get("data") if isinstance(results, dict) else None
+            user = users[0] if users else None
+
+        if not isinstance(user, dict):
+            return None
+        roblox_id = str(user.get("id") or "").strip()
+        username = _str(user.get("name"))
+        if not roblox_id.isdigit() or not username:
+            return None
+
+        headshot_url = None
+        thumbnail_endpoint = "https://thumbnails.roblox.com/v1/users/avatar-headshot"
+        params = {
+            "userIds": roblox_id,
+            "size": "150x150",
+            "format": "Png",
+            "isCircular": "false",
+        }
+        async with session.get(thumbnail_endpoint, params=params) as response:
+            if response.status == 200:
+                thumbnails = await response.json(content_type=None)
+                items = thumbnails.get("data") if isinstance(thumbnails, dict) else None
+                if items:
+                    headshot_url = _safe_roblox_image_url(items[0].get("imageUrl"))
+            else:
+                print(f"[ROBLOX] Headshot lookup returned HTTP {response.status}.")
+
+    return {
+        "username": username,
+        "roblox_id": roblox_id,
+        "headshot_url": headshot_url,
+        "source": "manual",
+    }
+
+
+def get_link_owner(roblox_username):
+    return next(
+        (
+            discord_id
+            for discord_id, linked_username in _links.items()
+            if linked_username.casefold() == roblox_username.casefold()
+        ),
+        None,
+    )
+
+
+def save_account_link(discord_id, roblox_username):
+    owner = get_link_owner(roblox_username)
+    if owner and owner != discord_id:
+        return "already_linked"
+
+    previous_links = _links.copy()
+    _links[discord_id] = roblox_username
+    if not save_links():
+        _links.clear()
+        _links.update(previous_links)
+        return "save_failed"
+    return "saved"
+
+
+async def start_manual_link(member, profile):
+    discord_id = str(member.id)
+    existing_link = _links.get(discord_id)
+    if existing_link:
+        return f"✅ Your account is already verified as **{existing_link}**. Use `/unlink` before changing it."
+
+    if get_link_owner(profile["username"]):
+        return "❌ That Roblox account is already linked to another Discord account."
+
+    pending = _pending_links.get(discord_id)
     if pending and time.monotonic() - pending["created"] < 30:
-        await interaction.followup.send("⏳ Please wait 30 seconds before requesting another code.", ephemeral=True)
-        return
+        return "⏳ Please wait 30 seconds before requesting another verification code."
 
     players = await fetch_erlc_players()
     if players is None:
-        await interaction.followup.send("❌ I couldn't reach the ER:LC server right now. Try again shortly.", ephemeral=True)
-        return
+        return "❌ I couldn't reach the ER:LC server right now. Try again shortly."
 
-    wanted = username.strip().lower()
-    match = next((parse_player_name(p) for p in players if parse_player_name(p).lower() == wanted), None)
+    roblox_username = profile["username"]
+    match = next(
+        (
+            parse_player_name(player)
+            for player in players
+            if parse_player_name(player).casefold() == roblox_username.casefold()
+        ),
+        None,
+    )
     if not match:
-        await interaction.followup.send(f"❌ I can't see **{username.strip()}** in the game. Join the server first and check the spelling.", ephemeral=True)
-        return
+        return (
+            f"❌ I can't see **{roblox_username}** in the ER:LC server. "
+            "Join the server with this account and try again."
+        )
 
     code = f"{secrets.randbelow(10**6):06d}"
+    if not await send_in_game_pm(
+        match,
+        f"DISPATCH: Your Discord link code is {code}. Enter it with /verify in Discord. If this was not you, ignore this.",
+    ):
+        return "❌ I couldn't send an in-game verification message. Try again shortly."
+
     now = time.monotonic()
-    _pending_links[uid] = {"name": match, "code": code, "expires": now + 300, "created": now, "attempts": 0}
-    await send_in_game_pm(match, f"DISPATCH: Your Discord link code is {code}. Enter it with /verify in Discord. If this was not you, ignore this.")
-    await interaction.followup.send(f"📩 I sent a 6-digit code to **{match}** in-game (check your PMs). Run `/verify code:<code>` within 5 minutes.", ephemeral=True)
+    _pending_links[discord_id] = {
+        "name": match,
+        "code": code,
+        "expires": now + 300,
+        "created": now,
+        "attempts": 0,
+    }
+    return (
+        f"📩 Profile confirmed. I sent a 6-digit code to **{match}** in-game. "
+        "Run `/verify` with that code within 5 minutes to finish linking."
+    )
+
+
+class RobloxAccountModal(discord.ui.Modal, title="Find Roblox account"):
+    account_input = discord.ui.Label(
+        text="Roblox username or user ID",
+        component=discord.ui.TextInput(
+            placeholder="Enter a Roblox username or numeric ID",
+            max_length=20,
+        ),
+    )
+
+    def __init__(self, owner_id):
+        super().__init__(timeout=300)
+        self.owner_id = owner_id
+
+    async def on_submit(self, interaction):
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message("This form belongs to another user.", ephemeral=True)
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            profile = await fetch_roblox_profile(self.account_input.component.value)
+        except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError) as e:
+            print(f"[ROBLOX] Profile lookup failed: {type(e).__name__}: {e}")
+            await interaction.followup.send(
+                "❌ Roblox profile lookup is unavailable right now. Please try again later.",
+                ephemeral=True,
+            )
+            return
+
+        if not profile:
+            await interaction.followup.send(
+                "❌ I couldn't find that Roblox username or ID. Check it and try `/link` again.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.followup.send(
+            view=RobloxProfileConfirmationView(self.owner_id, profile),
+            ephemeral=True,
+        )
+
+
+class RobloxProfileButton(discord.ui.Button):
+    def __init__(self, confirm):
+        self.confirm = confirm
+        super().__init__(
+            label="Yes" if confirm else "No",
+            style=discord.ButtonStyle.success if confirm else discord.ButtonStyle.danger,
+        )
+
+    async def callback(self, interaction):
+        view = self.view
+        if interaction.user.id != view.owner_id:
+            await interaction.response.send_message("This profile prompt belongs to another user.", ephemeral=True)
+            return
+
+        if not self.confirm:
+            await interaction.response.send_modal(RobloxAccountModal(view.owner_id))
+            return
+
+        if view.profile["source"] == "melonly":
+            link_result = save_account_link(str(view.owner_id), view.profile["username"])
+            if link_result == "saved":
+                response_text = f"✅ Roblox profile linked successfully: **{view.profile['username']}**."
+            elif link_result == "already_linked":
+                response_text = "❌ That Roblox account is already linked to another Discord account."
+            else:
+                response_text = "❌ I couldn't save your link. Please try `/link` again later."
+            await interaction.response.send_message(response_text, ephemeral=True)
+        else:
+            await interaction.response.defer(ephemeral=True)
+            response_text = await start_manual_link(interaction.user, view.profile)
+            await interaction.followup.send(response_text, ephemeral=True)
+
+        for item in view.buttons:
+            item.disabled = True
+        view.stop()
+        try:
+            await interaction.message.edit(view=view)
+        except discord.HTTPException as e:
+            print(f"[LINK] Could not disable profile confirmation buttons: {e}")
+
+
+class RobloxAccountFormButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(
+            label="Enter Roblox username or ID",
+            style=discord.ButtonStyle.primary,
+        )
+
+    async def callback(self, interaction):
+        if interaction.user.id != self.view.owner_id:
+            await interaction.response.send_message("This form belongs to another user.", ephemeral=True)
+            return
+        await interaction.response.send_modal(RobloxAccountModal(self.view.owner_id))
+
+
+class RobloxAccountPromptView(discord.ui.LayoutView):
+    def __init__(self, owner_id):
+        super().__init__(timeout=180)
+        self.owner_id = owner_id
+        self.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay(
+                    "# Confirm your Roblox profile\n"
+                    "I couldn't retrieve a Melonly-verified profile for your Discord account.\n"
+                    "Enter your Roblox username or user ID to look up your profile."
+                ),
+                discord.ui.ActionRow(RobloxAccountFormButton()),
+            )
+        )
+
+
+class RobloxProfileConfirmationView(discord.ui.LayoutView):
+    def __init__(self, owner_id, profile):
+        super().__init__(timeout=180)
+        self.owner_id = owner_id
+        self.profile = profile
+
+        profile_text = discord.ui.TextDisplay(
+            f"### {profile['username']}\n"
+            f"**ID:** `{profile['roblox_id']}`\n"
+            "Is this your Roblox profile?"
+        )
+        headshot_url = profile.get("headshot_url")
+        if headshot_url:
+            profile_section = discord.ui.Section(
+                profile_text,
+                accessory=discord.ui.Thumbnail(
+                    headshot_url,
+                    description=f"{profile['username']} Roblox headshot",
+                ),
+            )
+        else:
+            profile_section = profile_text
+
+        self.buttons = (
+            RobloxProfileButton(confirm=True),
+            RobloxProfileButton(confirm=False),
+        )
+        buttons = discord.ui.ActionRow(*self.buttons)
+        self.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay("# Is this you?"),
+                discord.ui.Separator(),
+                profile_section,
+                discord.ui.Separator(),
+                buttons,
+            )
+        )
+
+
+@main_bot.tree.command(name="link", description="Link your Discord account to your in-game ER:LC username")
+async def link_cmd(interaction: discord.Interaction):
+    if interaction.channel_id not in ALLOWED_COMMAND_CHANNELS:
+        await interaction.response.send_message(_wrong_channel_msg(), ephemeral=True)
+        return
+    linked_username = _links.get(str(interaction.user.id))
+    if linked_username:
+        await interaction.response.send_message(
+            f"✅ Your account is already verified as **{linked_username}**. "
+            "Use `/unlink` before linking a different Roblox account.",
+            ephemeral=True,
+        )
+        return
+    await interaction.response.defer(ephemeral=True)
+    profile = await fetch_melonly_profile(interaction.user.id)
+    if profile:
+        await interaction.followup.send(
+            view=RobloxProfileConfirmationView(interaction.user.id, profile),
+            ephemeral=True,
+        )
+    else:
+        await interaction.followup.send(
+            view=RobloxAccountPromptView(interaction.user.id),
+            ephemeral=True,
+        )
 
 
 @main_bot.tree.command(name="verify", description="Finish linking with the code sent to you in-game")
@@ -831,6 +1261,13 @@ async def verify_cmd(interaction: discord.Interaction, code: str):
         await interaction.response.send_message(_wrong_channel_msg(), ephemeral=True)
         return
     uid = str(interaction.user.id)
+    linked_username = _links.get(uid)
+    if linked_username:
+        await interaction.response.send_message(
+            f"✅ Your account is already verified as **{linked_username}**.",
+            ephemeral=True,
+        )
+        return
     pending = _pending_links.get(uid)
     if not pending or time.monotonic() > pending["expires"]:
         _pending_links.pop(uid, None)
@@ -847,10 +1284,20 @@ async def verify_cmd(interaction: discord.Interaction, code: str):
         return
 
     name = pending["name"]
-    for other_id in [k for k, v in _links.items() if v.lower() == name.lower() and k != uid]:
-        del _links[other_id]  # the in-game owner of the name wins
-    _links[uid] = name
-    save_links()
+    link_result = save_account_link(uid, name)
+    if link_result == "already_linked":
+        _pending_links.pop(uid, None)
+        await interaction.response.send_message(
+            "❌ That Roblox account is already linked to another Discord account.",
+            ephemeral=True,
+        )
+        return
+    if link_result == "save_failed":
+        await interaction.response.send_message(
+            "❌ I couldn't save your link. Please try `/verify` again shortly.",
+            ephemeral=True,
+        )
+        return
     _pending_links.pop(uid, None)
     await interaction.response.send_message(f"✅ Linked to **{name}**. You can join your RTO now.", ephemeral=True)
 
@@ -860,9 +1307,17 @@ async def unlink_cmd(interaction: discord.Interaction):
     if interaction.channel_id not in ALLOWED_COMMAND_CHANNELS:
         await interaction.response.send_message(_wrong_channel_msg(), ephemeral=True)
         return
-    if _links.pop(str(interaction.user.id), None):
-        save_links()
-        await interaction.response.send_message("✅ Your link was removed.", ephemeral=True)
+    discord_id = str(interaction.user.id)
+    linked_name = _links.pop(discord_id, None)
+    if linked_name:
+        if save_links():
+            await interaction.response.send_message("✅ Your link was removed.", ephemeral=True)
+        else:
+            _links[discord_id] = linked_name
+            await interaction.response.send_message(
+                "❌ I couldn't save that change. Please try again later.",
+                ephemeral=True,
+            )
     else:
         await interaction.response.send_message("You don't have a linked account.", ephemeral=True)
 
@@ -891,6 +1346,13 @@ async def on_voice_state_update(member, before, after):
         waiting_room = member.guild.get_channel(WAITING_ROOM_ID)
         if waiting_room:
             await main_bot.sync_member_rto(member, waiting_room)
+
+
+@main_bot.event
+async def on_member_remove(member):
+    if str(member.id) in _managed_callsigns:
+        _managed_callsigns.pop(str(member.id), None)
+        save_callsign_state()
 
 
 # --- Web Server ---
@@ -955,26 +1417,56 @@ async def handle_911_event(payload: dict):
     call_caller = clean_field(payload.get("Caller"), "Unknown Caller", 256)
     call_location = clean_field(payload.get("Location") or payload.get("PositionDescriptor") or payload.get("Position"), "Unknown Location", 256)
     call_details = clean_field(payload.get("Details") or payload.get("Description"), "No details provided", 1024)
-    dept = str(payload.get("Department") or payload.get("Team") or "police").strip().lower()
+    department_value = payload.get("Department") or payload.get("Team") or "police"
+    department_values = department_value if isinstance(department_value, (list, tuple, set)) else [department_value]
+    department_names = [
+        name
+        for value in department_values
+        for name in re.split(r"[,;/&]|\band\b", str(value), flags=re.IGNORECASE)
+    ]
 
-    if dept in ("transportation", "department of transportation"):
-        dept = "dot"
-    if dept == "sheriff":
-        dept = "police"
-
-    print(f"[DISPATCH] Routing {dept.upper()} call from {call_caller}")
+    department_aliases = {
+        "police": ("police", "sheriff", "law enforcement"),
+        "fire": ("fire", "rescue", "ems", "medical", "ambulance"),
+        "dot": ("dot", "transportation", "department of transportation", "mot"),
+    }
+    departments = []
+    for name in department_names:
+        normalized = re.sub(r"\s+", " ", str(name).strip().lower())
+        if normalized in department_aliases["police"] or any(
+            term in normalized for term in ("police", "sheriff", "law enforcement")
+        ):
+            department = "police"
+        elif normalized in department_aliases["fire"] or any(
+            term in normalized for term in ("fire", "rescue", "ems", "medical", "ambulance")
+        ):
+            department = "fire"
+        elif normalized in department_aliases["dot"] or "transport" in normalized:
+            department = "dot"
+        else:
+            continue
+        if department not in departments:
+            departments.append(department)
+    if not departments:
+        print(f"[DISPATCH] Unknown department {department_value!r}; routing to POLICE.")
+        departments = ["police"]
+    dept_label = " / ".join(dept.upper() for dept in departments)
+    print(f"[DISPATCH] Routing {dept_label} call from {call_caller}")
 
     # Audio first (unchanged behaviour), then the embeds; each isolated so one failure can't block the other.
     pre_text = "There is an incoming call, please silence the RTO."
     call_text = f"Caller: {call_caller}. Description: {call_details}. Location: {call_location}."
-    target = workers.get(dept) or workers.get("police")
-    if target:
-        await target.audio_queue.put((pre_text, call_text))
+    for dept in departments:
+        target = workers.get(dept)
+        if target:
+            await target.audio_queue.put((pre_text, call_text))
+        else:
+            print(f"[DISPATCH ERROR] No voice worker configured for {dept.upper()}.")
 
     try:
         embed = discord.Embed(
-            description=f"## <:phonecall:1568426067620798526> 911 Dispatch - {dept.upper()}",
-            color=discord.Color.red() if dept == "fire" else discord.Color.blue(),
+            description=f"## <:phonecall:1568426067620798526> 911 Dispatch - {dept_label}",
+            color=discord.Color.red() if "fire" in departments else discord.Color.blue(),
             timestamp=datetime.datetime.now(datetime.timezone.utc),
         )
         embed.add_field(name="Caller", value=call_caller, inline=True)
@@ -985,7 +1477,8 @@ async def handle_911_event(payload: dict):
         print(f"[WEBHOOK] Could not build 911 embed: {type(e).__name__}: {e}")
         return
 
-    for key in ([dept] if dept in TEXT_CHANNELS and dept != "staff_log" else []) + ["staff_log"]:
+    channels_to_notify = list(dict.fromkeys(departments + ["staff_log"]))
+    for key in channels_to_notify:
         channel = await get_text_channel(key)
         if not channel:
             continue
@@ -1064,7 +1557,7 @@ async def run_bot(name, client, token):
 
 async def shutdown_client(client):
     """Stop background loops (so nothing reconnects) and close the client, which leaves voice cleanly."""
-    for name in ("connection_watcher", "auto_sync_loop", "waiting_room_timeout_loop", "team_monitor_loop"):
+    for name in ("connection_watcher", "auto_sync_loop", "callsign_sync_loop", "waiting_room_timeout_loop", "team_monitor_loop"):
         loop_obj = getattr(client, name, None)
         if loop_obj is not None:
             loop_obj.cancel()

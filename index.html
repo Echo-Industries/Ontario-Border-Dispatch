@@ -3,92 +3,344 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>OBRP Dispatch API</title>
+    <meta name="theme-color" content="#07131c">
+    <meta name="description" content="Ontario Border Roleplay's dispatch network and ER:LC call routing service.">
+    <title>Ontario Border Dispatch</title>
     <style>
+        :root {
+            color-scheme: dark;
+            --bg: #07131c;
+            --panel: rgba(15, 32, 43, 0.78);
+            --line: rgba(171, 209, 224, 0.13);
+            --text: #eef7fa;
+            --muted: #9bb0ba;
+            --mint: #73e0c0;
+            --blue: #70b9f4;
+        }
+
+        * { box-sizing: border-box; }
+
         body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background-color: #121212;
-            color: #ffffff;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            height: 100vh;
+            min-height: 100vh;
             margin: 0;
-            text-align: center;
+            overflow-x: hidden;
+            background:
+                radial-gradient(ellipse at 50% 0%, rgba(32, 91, 112, 0.28), transparent 48%),
+                linear-gradient(145deg, #07131c 0%, #091923 54%, #07131c 100%);
+            color: var(--text);
+            font-family: Inter, "Segoe UI", system-ui, sans-serif;
         }
-        .container {
-            background-color: #1e1e1e;
-            padding: 40px;
-            border-radius: 12px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
-            max-width: 500px;
-            width: 90%;
+
+        body::before {
+            position: fixed;
+            z-index: -1;
+            inset: 0;
+            background-image: linear-gradient(rgba(144, 194, 212, .035) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(144, 194, 212, .035) 1px, transparent 1px);
+            background-size: 46px 46px;
+            content: "";
+            mask-image: linear-gradient(to bottom, black, transparent 80%);
+            animation: grid-arrive 1.4s ease-out both;
         }
-        img.bot-logo {
-            width: 130px;
-            border-radius: 50%;
-            margin-bottom: 20px;
-            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+
+        .page {
+            width: min(100% - 40px, 1060px);
+            margin: 0 auto;
+            padding: 32px 0 42px;
+            animation: page-arrive .9s cubic-bezier(.2, .75, .25, 1) both;
         }
-        h1 {
-            font-size: 26px;
-            margin-bottom: 12px;
-            color: #f1f1f1;
-        }
-        p {
-            color: #b3b3b3;
-            margin-bottom: 30px;
-            line-height: 1.6;
-            font-size: 15px;
-        }
-        .footer {
-            margin-top: 20px;
-            font-size: 14px;
-            border-top: 1px solid #333;
-            padding-top: 25px;
-        }
-        .footer a {
-            color: #5865F2;
-            text-decoration: none;
-            font-weight: 600;
-        }
-        .footer a:hover {
-            text-decoration: underline;
-        }
-        .kp-container {
+
+        .topbar, .brand, .status, .footer, .footer-brand {
             display: flex;
             align-items: center;
-            justify-content: center;
-            margin-top: 20px;
-            font-size: 13px;
-            color: #888;
         }
-        .kp-logo {
+
+        .topbar {
+            justify-content: space-between;
+            gap: 20px;
+            padding-bottom: 22px;
+            border-bottom: 1px solid var(--line);
+            color: var(--muted);
+            font-size: .76rem;
+            letter-spacing: .14em;
+            text-transform: uppercase;
+        }
+
+        .brand { gap: 11px; color: var(--text); font-weight: 700; }
+        .brand-mark { width: 9px; height: 9px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 16px var(--mint); }
+
+        .status {
+            gap: 9px;
+            padding: 8px 12px;
+            border: 1px solid rgba(115, 224, 192, .2);
+            border-radius: 999px;
+            background: rgba(115, 224, 192, .06);
+            color: #b7f4df;
+            font-size: .68rem;
+            letter-spacing: .11em;
+        }
+
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--mint);
+            animation: pulse 2s ease-in-out infinite;
+        }
+
+        main { padding: clamp(52px, 9vw, 104px) 0 70px; }
+
+        .hero {
+            display: grid;
+            grid-template-columns: minmax(0, 1.1fr) minmax(260px, .9fr);
+            align-items: center;
+            gap: clamp(36px, 8vw, 100px);
+        }
+
+        .eyebrow {
+            margin: 0 0 18px;
+            color: var(--mint);
+            font-size: .74rem;
+            font-weight: 700;
+            letter-spacing: .2em;
+            text-transform: uppercase;
+            animation: rise-in .7s .12s both;
+        }
+
+        h1 {
+            max-width: 650px;
+            margin: 0;
+            font-size: clamp(2.7rem, 7vw, 5.7rem);
+            font-weight: 650;
+            letter-spacing: -.065em;
+            line-height: .98;
+            animation: rise-in .8s .2s both;
+        }
+
+        h1 span {
+            display: block;
+            color: #8edbc9;
+            font-weight: 450;
+        }
+
+        .intro {
+            max-width: 520px;
+            margin: 24px 0 0;
+            color: var(--muted);
+            font-size: clamp(1rem, 2vw, 1.12rem);
+            line-height: 1.8;
+            animation: rise-in .8s .3s both;
+        }
+
+        .hero-art {
+            position: relative;
+            display: grid;
+            min-height: 330px;
+            place-items: center;
+            animation: art-arrive 1s .18s both;
+        }
+
+        .radar {
+            position: absolute;
+            width: min(72vw, 310px);
+            aspect-ratio: 1;
+            border: 1px solid rgba(115, 224, 192, .15);
+            border-radius: 50%;
+            background: repeating-radial-gradient(circle, transparent 0 39px, rgba(115, 224, 192, .1) 40px 41px);
+            animation: radar-breathe 5s ease-in-out infinite;
+        }
+
+        .radar::before {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            background: conic-gradient(from 0deg, transparent 0 78%, rgba(115, 224, 192, .18) 100%);
+            content: "";
+            animation: sweep 8s linear infinite;
+        }
+
+        .logo-wrap {
+            position: relative;
+            display: grid;
+            width: 178px;
+            aspect-ratio: 1;
+            place-items: center;
+            border: 1px solid rgba(172, 224, 222, .25);
+            border-radius: 50%;
+            background: linear-gradient(145deg, rgba(25, 52, 65, .95), rgba(8, 24, 34, .96));
+            box-shadow: 0 24px 90px rgba(0, 0, 0, .35), 0 0 60px rgba(81, 194, 171, .1);
+            animation: float 5s ease-in-out infinite;
+        }
+
+        .bot-logo {
+            width: 135px;
+            height: 135px;
+            border-radius: 50%;
+            object-fit: cover;
+            box-shadow: 0 0 0 5px rgba(255, 255, 255, .035);
+        }
+
+        .orbit-dot {
+            position: absolute;
+            top: 18%;
+            right: 12%;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: var(--blue);
+            box-shadow: 0 0 18px var(--blue);
+            animation: orbit 8s linear infinite;
+        }
+
+        .section-label {
+            margin: 0 0 16px;
+            color: var(--muted);
+            font-size: .72rem;
+            letter-spacing: .18em;
+            text-transform: uppercase;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 14px;
+        }
+
+        .card {
+            min-height: 164px;
+            padding: 24px;
+            border: 1px solid var(--line);
+            border-radius: 16px;
+            background: linear-gradient(150deg, var(--panel), rgba(10, 25, 35, .58));
+            box-shadow: 0 16px 40px rgba(0, 0, 0, .12);
+            transition: transform .25s ease, border-color .25s ease, background .25s ease;
+            animation: rise-in .7s both;
+        }
+
+        .card:nth-child(1) { animation-delay: .34s; }
+        .card:nth-child(2) { animation-delay: .45s; }
+        .card:nth-child(3) { animation-delay: .56s; }
+        .card:hover { transform: translateY(-5px); border-color: rgba(115, 224, 192, .35); background-color: rgba(18, 42, 52, .9); }
+
+        .card-icon {
+            display: grid;
             width: 35px;
-            margin-right: 12px;
-            border-radius: 4px;
+            height: 35px;
+            margin-bottom: 18px;
+            place-items: center;
+            border: 1px solid rgba(115, 224, 192, .2);
+            border-radius: 10px;
+            color: var(--mint);
+            font-size: 1rem;
         }
-        .kp-container a {
-            color: #a3a3a3;
+
+        .card h2 { margin: 0 0 8px; font-size: 1rem; font-weight: 650; }
+        .card p { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.65; }
+
+        .footer {
+            justify-content: space-between;
+            gap: 20px;
+            margin-top: 62px;
+            padding-top: 22px;
+            border-top: 1px solid var(--line);
+            color: var(--muted);
+            font-size: .82rem;
+        }
+
+        .footer-brand { gap: 10px; }
+        .kp-logo { width: 30px; height: 30px; border-radius: 6px; object-fit: cover; }
+        a { color: #9bcaf0; text-decoration: none; transition: color .2s ease; }
+        a:hover { color: var(--mint); }
+        .discord-link { font-weight: 650; }
+
+        @keyframes page-arrive { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes rise-in { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes art-arrive { from { opacity: 0; transform: scale(.92) rotate(-4deg); } to { opacity: 1; transform: scale(1) rotate(0); } }
+        @keyframes grid-arrive { from { opacity: 0; } to { opacity: .7; } }
+        @keyframes pulse { 50% { opacity: .38; box-shadow: 0 0 2px var(--mint); } }
+        @keyframes sweep { to { transform: rotate(360deg); } }
+        @keyframes radar-breathe { 50% { transform: scale(1.035); opacity: .72; } }
+        @keyframes float { 50% { transform: translateY(-8px); } }
+        @keyframes orbit { to { transform: rotate(360deg) translateX(120px) rotate(-360deg); } }
+
+        @media (max-width: 700px) {
+            .page { width: min(100% - 32px, 520px); padding-top: 22px; }
+            .topbar { font-size: .64rem; letter-spacing: .1em; }
+            .status { padding: 7px 9px; font-size: .58rem; }
+            .hero { grid-template-columns: 1fr; gap: 12px; }
+            .hero-art { min-height: 270px; }
+            .radar { width: 250px; }
+            .logo-wrap { width: 148px; }
+            .bot-logo { width: 112px; height: 112px; }
+            .cards { grid-template-columns: 1fr; }
+            .card { min-height: 0; }
+            .footer { align-items: flex-start; flex-direction: column; margin-top: 42px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                scroll-behavior: auto !important;
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+            }
         }
     </style>
 </head>
 <body>
-    <div class="container">
-        <img src="/Ontario Border Dispatch Logo.jpg" alt="OBRP Dispatch Logo" class="bot-logo">
-        <h1>OBRP Dispatch API</h1>
-        <p>This domain is exclusively utilized as an automated backend webhook endpoint for the Ontario Border Roleplay dispatch network. It is not a public-facing web page.</p>
-        
-        <div class="footer">
-            <p>Join the community: <a href="https://discord.com/invite/PJt7GKUXmW" target="_blank">Discord Server</a></p>
-            <div class="kp-container">
-                <a href="https://kryptonpeak.com" target="_blank">
-                    <img src="/KryptonPeak Logo.png" alt="Krypton Peak Technologies Logo" class="kp-logo">
+    <div class="page">
+        <header class="topbar">
+            <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Ontario Border Roleplay</div>
+            <div class="status"><span class="status-dot" aria-hidden="true"></span>ER:LC · Dispatch</div>
+        </header>
+
+        <main>
+            <section class="hero" aria-labelledby="page-title">
+                <div>
+                    <p class="eyebrow">Connected response. Clear communications.</p>
+                    <h1 id="page-title">Ontario Border <span>Dispatch</span></h1>
+                    <p class="intro">The dispatch network for Ontario Border Roleplay. ER:LC calls are routed to the appropriate department channels and announced over their voice frequencies.</p>
+                </div>
+                <div class="hero-art" aria-label="Ontario Border Dispatch emblem">
+                    <div class="radar" aria-hidden="true"></div>
+                    <div class="logo-wrap">
+                        <img src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Ontario Border Dispatch logo" class="bot-logo">
+                        <span class="orbit-dot" aria-hidden="true"></span>
+                    </div>
+                </div>
+            </section>
+
+            <section aria-labelledby="network-title">
+                <p class="section-label" id="network-title">Network functions</p>
+                <div class="cards">
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">⌁</span>
+                        <h2>Call routing</h2>
+                        <p>Incoming ER:LC 911 calls are directed to the relevant department and staff channels.</p>
+                    </article>
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">◖</span>
+                        <h2>Voice announcements</h2>
+                        <p>Department dispatch frequencies announce calls using generated voice audio.</p>
+                    </article>
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">↔</span>
+                        <h2>Unit synchronization</h2>
+                        <p>Linked players’ Discord server nicknames reflect their in-game callsign while they are in ER:LC.</p>
+                    </article>
+                </div>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <a class="discord-link" href="https://discord.com/invite/PJt7GKUXmW" target="_blank" rel="noopener noreferrer">Join the Discord community ↗</a>
+            <div class="footer-brand">
+                <a href="https://kryptonpeak.com" target="_blank" rel="noopener noreferrer">
+                    <img src="/KryptonPeak%20Logo.png" alt="" class="kp-logo">
                 </a>
-                <span>A product of <a href="https://kryptonpeak.com" target="_blank">Krypton Peak Technologies</a></span>
+                <span>A product of <a href="https://kryptonpeak.com" target="_blank" rel="noopener noreferrer">Krypton Peak Technologies</a></span>
             </div>
-        </div>
+        </footer>
     </div>
 </body>
 </html>
