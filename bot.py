@@ -23,6 +23,12 @@ from nacl.exceptions import BadSignatureError
 from gtts import gTTS
 from dotenv import load_dotenv
 
+logger = logging.getLogger("railway")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
+
 # --- DAVE E2EE Voice Support ---
 # discord.py >= 2.7.0 detects `davey` automatically and handles the encryption.
 try:
@@ -161,11 +167,11 @@ def load_callsign_state():
             for discord_id, nickname in state.items()
             if nickname is None or isinstance(nickname, str)
         }
-        print(f"[CALLSIGN] Loaded {len(_managed_callsigns)} managed nickname(s).")
+        logger.info("Loaded managed callsign nicknames: count=%d", len(_managed_callsigns))
     except FileNotFoundError:
         _managed_callsigns = {}
-    except Exception as e:
-        print(f"[CALLSIGN ERROR] Could not read {CALLSIGN_STATE_PATH}: {e}")
+    except Exception:
+        logger.exception("Could not read managed callsign state: path=%s", CALLSIGN_STATE_PATH)
         _managed_callsigns = {}
 
 
@@ -175,8 +181,8 @@ def save_callsign_state():
         tmp = CALLSIGN_STATE_PATH.with_suffix(".tmp")
         tmp.write_text(json.dumps(_managed_callsigns, indent=2), encoding="utf-8")
         os.replace(tmp, CALLSIGN_STATE_PATH)
-    except Exception as e:
-        print(f"[CALLSIGN ERROR] Could not save nickname state: {e}")
+    except Exception:
+        logger.exception("Could not save managed callsign state: path=%s", CALLSIGN_STATE_PATH)
 
 
 def load_dispatch_calls():
@@ -184,12 +190,12 @@ def load_dispatch_calls():
         calls = json.loads(DISPATCH_CALLS_PATH.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"[CALL STATUS ERROR] Could not load dispatch calls: {e}")
+    except (OSError, json.JSONDecodeError):
+        logger.exception("Could not load persisted dispatch calls: path=%s", DISPATCH_CALLS_PATH)
         return {}
 
     if not isinstance(calls, dict):
-        print("[CALL STATUS ERROR] Saved dispatch calls are not a JSON object.")
+        logger.error("Saved dispatch calls are not a JSON object: path=%s", DISPATCH_CALLS_PATH)
         return {}
     valid_calls = {}
     for tracking_id, tracked in calls.items():
@@ -198,7 +204,7 @@ def load_dispatch_calls():
         try:
             tracked["created_at"] = float(tracked["created_at"])
         except (KeyError, TypeError, ValueError):
-            print(f"[CALL STATUS ERROR] Skipping saved call {tracking_id} with no valid creation time.")
+            logger.error("Skipping saved call without valid creation time: tracking_id=%s", tracking_id)
             continue
         if not isinstance(tracked.get("departments"), list):
             tracked["departments"] = ["police"]
@@ -244,8 +250,8 @@ def save_dispatch_calls(calls):
         temporary.write_text(json.dumps(serializable_calls, indent=2), encoding="utf-8")
         os.replace(temporary, DISPATCH_CALLS_PATH)
         return True
-    except (OSError, TypeError, ValueError) as e:
-        print(f"[CALL STATUS ERROR] Could not save dispatch calls: {e}")
+    except (OSError, TypeError, ValueError):
+        logger.exception("Could not save persisted dispatch calls: path=%s", DISPATCH_CALLS_PATH)
         return False
 
 
@@ -255,18 +261,18 @@ load_callsign_state()
 # --- TTS ---
 def generate_tts_file(text, filename) -> bool:
     try:
-        print(f"[AUDIO] Generating TTS for: {text}")
+        logger.info("Generating dispatch audio: file=%s text_length=%d", filename, len(text))
         gTTS(text=text, lang="en", slow=False).save(filename)
         return True
-    except Exception as e:
-        print(f"[AUDIO ERROR] Failed to generate TTS: {e}")
+    except Exception:
+        logger.exception("Dispatch audio generation failed: file=%s", filename)
         return False
 
 
 async def play_file(vc: discord.VoiceClient, filename: str) -> bool:
     """Plays an MP3 and waits until it finishes. Surfaces ffmpeg errors via `after`."""
     if not (os.path.exists(filename) and os.path.getsize(filename) > 100):
-        print(f"[AUDIO ERROR] {filename} missing or too small, skipping.")
+        logger.error("Dispatch audio file missing or too small: file=%s", filename)
         return False
 
     while vc.is_playing():
@@ -275,26 +281,35 @@ async def play_file(vc: discord.VoiceClient, filename: str) -> bool:
     await wait_for_dave(vc)
     loop = asyncio.get_running_loop()
     done = asyncio.Event()
+    playback_error = None
 
     def after(err):
+        nonlocal playback_error
+        playback_error = err
         if err:
-            print(f"[AUDIO ERROR] Playback error: {err}")
+            logger.error("Voice playback callback reported an error: file=%s error=%r", filename, err)
         loop.call_soon_threadsafe(done.set)
 
     vc.play(discord.FFmpegPCMAudio(filename, **FFMPEG_KWARGS), after=after)
     try:
         await asyncio.wait_for(done.wait(), timeout=180)
     except asyncio.TimeoutError:
-        print("[AUDIO ERROR] Playback timed out, stopping.")
+        logger.error("Voice playback timed out: file=%s timeout_seconds=180", filename)
         vc.stop()
-    return True
+        return False
+    return playback_error is None
 
 
 async def wait_for_dave(vc, timeout=8.0):
     """Logs DAVE state and waits briefly for the E2EE session to be ready before sending audio."""
     conn = getattr(vc, "_connection", None)
     sess = getattr(conn, "dave_session", None)
-    print(f"[DAVE] protocol={getattr(conn, 'dave_protocol_version', '?')} session={'yes' if sess else 'NONE'} ready={getattr(sess, 'ready', '?')}")
+    logger.info(
+        "Voice encryption session state: protocol=%s session_present=%s ready=%s",
+        getattr(conn, "dave_protocol_version", "?"),
+        bool(sess),
+        getattr(sess, "ready", "?"),
+    )
     if sess is None:
         return
     end = time.monotonic() + timeout
@@ -302,7 +317,7 @@ async def wait_for_dave(vc, timeout=8.0):
         if getattr(sess, "ready", True):
             return
         await asyncio.sleep(0.25)
-    print("[DAVE] Session still not ready; audio may be silent.")
+    logger.warning("Voice encryption session did not become ready before timeout")
 
 
 def safe_remove(*paths):
@@ -321,28 +336,46 @@ _erlc_lock = asyncio.Lock()
 
 
 def parse_player_name(p: dict) -> str:
-    return str(p.get("Player", "")).split(":")[0]
+    return str(p.get("Player", "")).split(":", 1)[0].strip()
+
+
+def normalize_player_name(name) -> str:
+    return str(name or "").strip().casefold()
+
+
+def format_callsign_prefix(callsign, username):
+    callsign = str(callsign or "").strip()
+    username = str(username or "").strip()
+    if not callsign or not username:
+        return None
+    return f"{callsign} | {username}"[:32]
 
 
 async def fetch_erlc_players():
     """Returns the live player list, or None if the API call failed."""
     if not ERLC_SERVER_KEY:
+        logger.error("ERLC player lookup skipped: ERLC_SERVER_KEY is not configured")
         return None
     async with _erlc_lock:
         if _erlc_cache["players"] is not None and time.monotonic() - _erlc_cache["ts"] < ERLC_CACHE_TTL:
+            logger.debug("ERLC player lookup served from cache (%d players)", len(_erlc_cache["players"]))
             return _erlc_cache["players"]
         try:
             async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
                 async with session.get(ERLC_PLAYERS_URL, headers={"server-key": ERLC_SERVER_KEY}) as resp:
                     if resp.status != 200:
-                        print(f"[ERLC ERROR] HTTP {resp.status} from player fetch.")
+                        logger.error("ERLC player lookup returned HTTP %s", resp.status)
                         return None
                     data = await resp.json(content_type=None)
-        except Exception as e:
-            print(f"[ERLC ERROR] Player fetch failed: {e}")
+        except Exception:
+            logger.exception("ERLC player lookup failed")
+            return None
+        if not isinstance(data, dict) or not isinstance(data.get("Players", []), list):
+            logger.error("ERLC player lookup returned an invalid response shape")
             return None
         players = data.get("Players") or []
         _erlc_cache.update(ts=time.monotonic(), players=players)
+        logger.info("ERLC player lookup succeeded: %d players", len(players))
         return players
 
 
@@ -530,7 +563,7 @@ def _player_dict(p):
     return {
         "username": parse_player_name(p),
         "team": p.get("Team") or "Civilian",
-        "callsign": p.get("Callsign") or None,
+        "callsign": str(p.get("Callsign") or "").strip() or None,
     }
 
 
@@ -544,8 +577,20 @@ async def fetch_user_game_data(member: discord.Member):
     linked = _links.get(str(member.id))
     if linked:
         for p in players:
-            if parse_player_name(p).lower() == linked.lower():
+            if normalize_player_name(parse_player_name(p)) == normalize_player_name(linked):
+                logger.info(
+                    "RTO identity match: member=%s linked_player=%r team=%r",
+                    member.id,
+                    parse_player_name(p),
+                    p.get("Team"),
+                )
                 return _player_dict(p), "success"
+        logger.warning(
+            "RTO linked player not found: member=%s linked_player=%r live_players=%d",
+            member.id,
+            linked,
+            len(players),
+        )
         return None, "not_in_game"
 
     # 2. Melonly's verified Discord-to-Roblox account mapping
@@ -553,7 +598,7 @@ async def fetch_user_game_data(member: discord.Member):
 
     if roblox_username:
         for p in players:
-            if parse_player_name(p).lower() == roblox_username.lower():
+            if normalize_player_name(parse_player_name(p)) == normalize_player_name(roblox_username):
                 return _player_dict(p), "success"
 
     # Fallback: exact token match against Discord names ("[Callsign] | Username" splits cleanly)
@@ -564,12 +609,14 @@ async def fetch_user_game_data(member: discord.Member):
             print(f"[SYNC INFO] Melonly fallback used. Matched '{name}' via Discord profile.")
             return _player_dict(p), "success"
 
+    logger.info("RTO identity not found: member=%s live_players=%d", member.id, len(players))
     return None, "not_in_game"
 
 
 # --- In-Game PM Utility ---
 async def send_in_game_pm(player_name: str, message: str):
     if not ERLC_SERVER_KEY:
+        logger.error("In-game PM skipped: ERLC_SERVER_KEY is not configured")
         return False
     try:
         async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
@@ -577,12 +624,12 @@ async def send_in_game_pm(player_name: str, message: str):
             payload = {"command": f":pm {player_name} {message}"}
             async with session.post(f"{ERLC_API_URL}/command", headers=headers, json=payload) as resp:
                 if resp.status == 200:
-                    print(f"[API] Sent in-game PM to {player_name}")
+                    logger.info("In-game PM sent: player=%r", player_name)
                     return True
                 else:
-                    print(f"[API ERROR] Failed PM to {player_name}. HTTP {resp.status}")
-    except Exception as e:
-        print(f"[API ERROR] PM exception: {e}")
+                    logger.error("In-game PM rejected: player=%r http_status=%s", player_name, resp.status)
+    except Exception:
+        logger.exception("In-game PM request failed: player=%r", player_name)
     return False
 
 
@@ -605,7 +652,7 @@ class DispatchWorker(discord.Client):
     async def setup_hook(self):
         self.connection_watcher.start()
         self._processor_task = asyncio.create_task(self.audio_processor())
-        print(f"[{self.bot_name}] Online and initialized.")
+        logger.info("Worker initialized: worker=%r department=%s voice_channel=%s", self.bot_name, self.dept_name, self.vc_id)
 
     async def _get_channel(self):
         channel = self.get_channel(self.vc_id)
@@ -621,6 +668,12 @@ class DispatchWorker(discord.Client):
             vc = channel.guild.voice_client
             if vc and vc.is_connected():
                 if vc.channel.id != channel.id:
+                    logger.warning(
+                        "Moving worker voice client: worker=%r from_channel=%s to_channel=%s",
+                        self.bot_name,
+                        vc.channel.id,
+                        channel.id,
+                    )
                     await vc.move_to(channel)
                 return vc
             if vc:
@@ -629,7 +682,7 @@ class DispatchWorker(discord.Client):
                     await asyncio.sleep(0.5)
                     if vc.is_connected():
                         return vc
-                print(f"[{self.bot_name}] Voice client stuck disconnected for 15s; recreating.")
+                logger.error("Worker voice client remained disconnected for 15s; recreating: worker=%r", self.bot_name)
                 await vc.disconnect(force=True)
             vc = await channel.connect(timeout=20.0, reconnect=True)
             await asyncio.sleep(1.0)  # let the DAVE/E2EE handshake settle before audio
@@ -637,13 +690,25 @@ class DispatchWorker(discord.Client):
             self._connect_count += 1
             gap = f"{now - self._last_connect:.0f}s since last" if self._last_connect else "first"
             self._last_connect = now
-            print(f"[{self.bot_name}] ✅ Connected to RTO (#{self._connect_count}, {gap}).")
+            logger.info(
+                "Worker connected to RTO: worker=%r channel=%s connection_count=%s reconnect_gap=%s",
+                self.bot_name,
+                channel.id,
+                self._connect_count,
+                gap,
+            )
             return vc
 
     async def on_voice_state_update(self, member, before, after):
         # Shows whether Discord/someone is removing THIS bot from the channel.
         if self.user and member.id == self.user.id and before.channel != after.channel:
-            print(f"[{self.bot_name}] Voice state: {before.channel} -> {after.channel}")
+            logger.warning(
+                "Worker voice state changed: worker=%r member=%s from=%s to=%s",
+                self.bot_name,
+                member.id,
+                getattr(before.channel, "id", None),
+                getattr(after.channel, "id", None),
+            )
 
     @tasks.loop(seconds=15)
     async def connection_watcher(self):
@@ -652,22 +717,36 @@ class DispatchWorker(discord.Client):
             if channel:
                 await self.ensure_connected(channel)
                 self._last_error = None
+            else:
+                logger.error("Worker RTO channel could not be resolved: worker=%r channel=%s", self.bot_name, self.vc_id)
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             if msg != self._last_error:  # avoid log spam every 15s
                 self._last_error = msg
-                print(f"[{self.bot_name}] Voice connect failed: {msg}")
+                logger.exception("Worker voice connection failed: worker=%r", self.bot_name)
 
     @connection_watcher.before_loop
     async def before_watcher(self):
         await self.wait_until_ready()
         await asyncio.sleep(VOICE_STARTUP_DELAY)
 
-    async def play_dispatch(self, pre_text, call_text):
+    async def play_dispatch(self, tracking_id, pre_text, call_text):
         channel = await self._get_channel()
         if not channel:
-            print(f"[{self.bot_name}] RTO channel not found; dropping dispatch.")
+            logger.error(
+                "Dropping voice dispatch: tracking_id=%s worker=%r channel=%s could not be resolved",
+                tracking_id,
+                self.bot_name,
+                self.vc_id,
+            )
             return
+        logger.info(
+            "Starting voice dispatch: tracking_id=%s worker=%r channel=%s queue_remaining=%d",
+            tracking_id,
+            self.bot_name,
+            channel.id,
+            self.audio_queue.qsize(),
+        )
         vc = await self.ensure_connected(channel)
 
         uid = uuid.uuid4().hex
@@ -675,34 +754,59 @@ class DispatchWorker(discord.Client):
         call_file = f"call_dispatch_{self.dept_name}_{uid}.mp3"
         me = channel.guild.me
         try:
-            await asyncio.gather(
+            generated = await asyncio.gather(
                 asyncio.to_thread(generate_tts_file, pre_text, pre_file),
                 asyncio.to_thread(generate_tts_file, call_text, call_file),
             )
+            if not all(generated):
+                logger.error("Voice dispatch aborted because audio generation failed: tracking_id=%s worker=%r", tracking_id, self.bot_name)
+                return
+            logger.info("Voice dispatch audio generated: tracking_id=%s worker=%r", tracking_id, self.bot_name)
             try:
                 await channel.set_permissions(me, priority_speaker=True)
             except discord.HTTPException:
-                pass
+                logger.exception(
+                    "Could not enable priority speaker for dispatch: tracking_id=%s worker=%r channel=%s",
+                    tracking_id,
+                    self.bot_name,
+                    channel.id,
+                )
             try:
-                await play_file(vc, pre_file)
+                if not await play_file(vc, pre_file):
+                    logger.error("Voice dispatch preamble playback failed: tracking_id=%s worker=%r", tracking_id, self.bot_name)
+                    return
                 await asyncio.sleep(2.5)
-                await play_file(vc, call_file)
+                if not await play_file(vc, call_file):
+                    logger.error("Voice dispatch call playback failed: tracking_id=%s worker=%r", tracking_id, self.bot_name)
+                    return
+                logger.info("Voice dispatch playback completed: tracking_id=%s worker=%r", tracking_id, self.bot_name)
             finally:
                 try:
                     await channel.set_permissions(me, priority_speaker=None)
                 except discord.HTTPException:
-                    pass
+                    logger.exception(
+                        "Could not clear priority speaker after dispatch: tracking_id=%s worker=%r channel=%s",
+                        tracking_id,
+                        self.bot_name,
+                        channel.id,
+                    )
         finally:
             safe_remove(pre_file, call_file)
 
     async def audio_processor(self):
         await self.wait_until_ready()
         while True:
-            pre_text, call_text = await self.audio_queue.get()
+            tracking_id, pre_text, call_text = await self.audio_queue.get()
             try:
-                await self.play_dispatch(pre_text, call_text)
-            except Exception as e:  # never let one bad call kill the queue
-                print(f"[{self.bot_name}] Dispatch playback failed: {type(e).__name__}: {e}")
+                logger.info(
+                    "Voice dispatch dequeued: tracking_id=%s worker=%r queue_remaining=%d",
+                    tracking_id,
+                    self.bot_name,
+                    self.audio_queue.qsize(),
+                )
+                await self.play_dispatch(tracking_id, pre_text, call_text)
+            except Exception:  # never let one bad call kill the queue
+                logger.exception("Voice dispatch playback failed: tracking_id=%s worker=%r", tracking_id, self.bot_name)
             finally:
                 self.audio_queue.task_done()
 
@@ -740,11 +844,18 @@ class MainBot(commands.Bot):
         self.team_monitor_loop.start()
         self.register_tracked_call_views()
 
-        print(f"[MAIN] Ontario Border Dispatch online. (discord.py v{discord.__version__})")
+        logger.info("Main bot initialized: discord_py=%s guilds=%d", discord.__version__, len(self.guilds))
         if not DAVEY_INSTALLED:
-            print("[MAIN] CRITICAL WARNING: 'davey' is missing. E2EE voice will fail (silent audio)!")
+            logger.critical("DAVEY dependency is missing; encrypted voice audio will fail")
 
     async def on_ready(self):
+        logger.info(
+            "Main bot ready: user=%s user_id=%s guilds=%d latency_ms=%.0f",
+            self.user,
+            getattr(self.user, "id", None),
+            len(self.guilds),
+            self.latency * 1000,
+        )
         if not self._calls_restored:
             await self.restore_tracked_call_messages()
             self._calls_restored = True
@@ -758,8 +869,11 @@ class MainBot(commands.Bot):
             if channel:
                 try:
                     await channel.send(view=StartupNotificationView())
+                    logger.info("Startup notification sent: channel=%s", channel_id)
                 except discord.HTTPException as e:
-                    print(f"[STARTUP] Could not post online notification to {channel_id}: {e}")
+                    logger.exception("Could not post startup notification: channel=%s status=%s", channel_id, e.status)
+            elif channel_id in TEXT_CHANNELS.values():
+                logger.error("Startup notification channel unavailable: channel=%s", channel_id)
 
     def register_tracked_call_views(self):
         for tracking_id, tracked in self.tracked_calls.items():
@@ -785,7 +899,7 @@ class MainBot(commands.Bot):
                     channel_id = int(reference["channel_id"])
                     message_id = int(reference["message_id"])
                 except (KeyError, TypeError, ValueError):
-                    print("[CALL STATUS ERROR] Invalid saved Discord message reference.")
+                    logger.error("Invalid saved call message reference: reference=%r", reference)
                     continue
                 if (channel_id, message_id) in known_messages:
                     continue
@@ -798,12 +912,19 @@ class MainBot(commands.Bot):
                         if item.get("message_id") != message_id
                     ]
                     save_dispatch_calls(self.tracked_calls)
+                    logger.warning("Saved call message no longer exists: message=%s channel=%s", message_id, channel_id)
                     continue
                 except discord.HTTPException as e:
-                    print(f"[CALL STATUS] Could not restore call message {message_id}: {e}")
+                    logger.exception(
+                        "Could not restore saved call message: message=%s channel=%s status=%s",
+                        message_id,
+                        channel_id,
+                        e.status,
+                    )
                     continue
                 tracked["messages"].append(message)
                 known_messages.add((channel_id, message_id))
+                logger.info("Restored tracked call message: message=%s channel=%s", message_id, channel_id)
 
     async def play_waiting_room_warning(self, text: str):
         channel = self.get_channel(WAITING_ROOM_ID)
@@ -825,8 +946,8 @@ class MainBot(commands.Bot):
                     await vc.move_to(channel)
                 if await play_file(vc, filename):
                     await asyncio.sleep(1)
-            except Exception as e:
-                print(f"[WARNING AUDIO ERROR] {type(e).__name__}: {e}")
+            except Exception:
+                logger.exception("Waiting-room warning playback failed")
             finally:
                 safe_remove(filename)
 
@@ -848,9 +969,15 @@ class MainBot(commands.Bot):
                     for reference in tracked.get("message_refs", [])
                     if str(reference.get("message_id")) != str(message.id)
                 ]
+                logger.warning("Tracked call message disappeared: tracking_id=%s message=%s", tracking_id, message.id)
             except discord.HTTPException as e:
                 updated = False
-                print(f"[CALL STATUS] Could not update call message {message.id}: {e}")
+                logger.exception(
+                    "Could not update tracked call message: tracking_id=%s message=%s status=%s",
+                    tracking_id,
+                    message.id,
+                    e.status,
+                )
         save_dispatch_calls(self.tracked_calls)
         return updated
 
@@ -861,6 +988,12 @@ class MainBot(commands.Bot):
         tracked["completed"] = True
         tracked["completion_reason"] = reason
         tracked["completed_at"] = time.time()
+        logger.info(
+            "Completing tracked call: tracking_id=%s call_number=%s reason=%r",
+            tracking_id,
+            tracked.get("call_number"),
+            reason,
+        )
         save_dispatch_calls(self.tracked_calls)
         if await self.refresh_call_messages(tracking_id):
             self.tracked_calls.pop(tracking_id, None)
@@ -872,6 +1005,7 @@ class MainBot(commands.Bot):
         if not self.tracked_calls:
             return
 
+        logger.debug("Starting tracked-call synchronization: tracked_calls=%d", len(self.tracked_calls))
         data = None
         if ERLC_SERVER_KEY:
             try:
@@ -882,22 +1016,22 @@ class MainBot(commands.Bot):
                     ) as response:
                         if response.status == 429:
                             retry_after = float(response.headers.get("Retry-After", "15"))
-                            print(f"[CALL STATUS] ER:LC rate limited the call check; retrying in {retry_after:g}s.")
+                            logger.warning("ER:LC call status request rate-limited: retry_after_seconds=%s", retry_after)
                             await asyncio.sleep(retry_after)
                         elif response.status != 200:
-                            print(f"[CALL STATUS] ER:LC call check returned HTTP {response.status}.")
+                            logger.error("ER:LC call status request returned HTTP %s", response.status)
                         else:
                             data = await response.json(content_type=None)
-            except Exception as e:
-                print(f"[CALL STATUS] Could not fetch ER:LC calls: {type(e).__name__}: {e}")
+            except Exception:
+                logger.exception("Could not fetch ER:LC call status")
 
         live_calls = data.get("EmergencyCalls") if isinstance(data, dict) else None
         players = data.get("Players") if isinstance(data, dict) else None
         if live_calls is not None and not isinstance(live_calls, list):
-            print("[CALL STATUS] ER:LC response contained an invalid EmergencyCalls list.")
+            logger.error("ER:LC call status response contained an invalid EmergencyCalls list")
             live_calls = None
         if players is not None and not isinstance(players, list):
-            print("[CALL STATUS] ER:LC response contained an invalid Players list.")
+            logger.error("ER:LC call status response contained an invalid Players list")
             players = None
         live_by_number = {
             str(call["CallNumber"]): call
@@ -905,10 +1039,15 @@ class MainBot(commands.Bot):
             if isinstance(call, dict) and call.get("CallNumber") is not None
         }
         players_by_name = {
-            parse_player_name(player).casefold(): player
+            normalize_player_name(parse_player_name(player)): player
             for player in players or []
             if isinstance(player, dict) and parse_player_name(player)
         }
+        logger.debug(
+            "ER:LC call status received: active_calls=%s players=%s",
+            len(live_calls) if live_calls is not None else "unavailable",
+            len(players) if players is not None else "unavailable",
+        )
 
         await self.restore_tracked_call_messages()
         now = time.time()
@@ -934,12 +1073,29 @@ class MainBot(commands.Bot):
                 if len(matches) == 1:
                     tracked["call_number"] = str(matches[0]["CallNumber"])
                     save_dispatch_calls(self.tracked_calls)
+                    logger.info(
+                        "Matched tracked call to ER:LC call number: tracking_id=%s call_number=%s",
+                        tracking_id,
+                        tracked["call_number"],
+                    )
+                elif len(matches) > 1:
+                    logger.warning("Tracked call matched multiple ER:LC calls: tracking_id=%s match_count=%d", tracking_id, len(matches))
             call_record = live_by_number.get(str(tracked.get("call_number") or ""))
             if call_record:
                 if not tracked.get("observed_active"):
                     tracked["observed_active"] = True
                     save_dispatch_calls(self.tracked_calls)
+                    logger.info(
+                        "Tracked call observed active in ER:LC: tracking_id=%s call_number=%s",
+                        tracking_id,
+                        tracked.get("call_number"),
+                    )
             elif tracked.get("observed_active"):
+                logger.info(
+                    "Tracked call no longer active in ER:LC: tracking_id=%s call_number=%s",
+                    tracking_id,
+                    tracked.get("call_number"),
+                )
                 await self.complete_tracked_call(tracking_id, "ER:LC no longer reports this call as active.")
                 continue
 
@@ -948,7 +1104,7 @@ class MainBot(commands.Bot):
             responders_changed = False
             for discord_id, responder in tracked.get("responders", {}).items():
                 linked_username = _links.get(str(discord_id))
-                player = players_by_name.get(linked_username.casefold()) if linked_username else None
+                player = players_by_name.get(normalize_player_name(linked_username)) if linked_username else None
                 on_scene = bool(player and is_player_near_call(player, call_record))
                 if responder.get("on_scene") != on_scene:
                     responder["on_scene"] = on_scene
@@ -982,69 +1138,118 @@ class MainBot(commands.Bot):
         try:
             players = await fetch_erlc_players()
             if players is None:
+                logger.warning("Team monitor skipped because ER:LC player data is unavailable")
                 return
             msg = "DISPATCH: Please wait 45 to 60 seconds for the database to sync before joining the Discord RTO."
             current_teams = {}
             for p in players:
                 name = parse_player_name(p)
-                team = str(p.get("Team") or "Civilian").lower()
+                team = str(p.get("Team") or "Civilian").strip().casefold()
                 current_teams[name] = team
                 is_emergency = any(k in team for k in EMERGENCY_TEAMS)
                 if name in self.cached_player_teams:
                     if self.cached_player_teams[name] != team and is_emergency:
+                        logger.info(
+                            "ER:LC emergency team changed: player=%r previous=%r current=%r",
+                            name,
+                            self.cached_player_teams[name],
+                            team,
+                        )
                         await send_in_game_pm(name, msg)
                 elif self.first_scan_complete and is_emergency:
+                    logger.info("ER:LC emergency player joined: player=%r team=%r", name, team)
                     await send_in_game_pm(name, msg)
             self.cached_player_teams = current_teams
             self.first_scan_complete = True
-        except Exception as e:
-            print(f"[LOOP ERROR] team_monitor_loop: {e}")
+            logger.debug("Team monitor completed: players=%d", len(current_teams))
+        except Exception:
+            logger.exception("Team monitor loop failed")
 
     async def kick_to_waiting_room(self, member, waiting_room, reason, warning):
         # They may have left voice while we were doing API lookups.
         if not member.voice or not member.voice.channel or "RTO" not in member.voice.channel.name.upper():
+            logger.info(
+                "RTO enforcement cancelled because member left: member=%s reason=%r",
+                member.id,
+                reason,
+            )
             return
+        origin_channel = member.voice.channel
+        logger.warning(
+            "Moving member from RTO to waiting room: member=%s name=%r from_channel=%s to_channel=%s reason=%r",
+            member.id,
+            member.name,
+            origin_channel.id,
+            waiting_room.id,
+            reason,
+        )
         try:
             await member.move_to(waiting_room, reason=reason)
         except discord.HTTPException as e:
-            print(f"[SYNC ERROR] Could not move {member.name}: {e}")
+            logger.exception(
+                "Failed moving member to waiting room: member=%s from_channel=%s status=%s reason=%r",
+                member.id,
+                origin_channel.id,
+                e.status,
+                reason,
+            )
             return
+        logger.info("Member moved to waiting room: member=%s reason=%r", member.id, reason)
         await self.play_waiting_room_warning(warning)
 
     async def sync_member_rto(self, member, waiting_room):
         if member.id in self.syncing:  # join event + 60s loop can overlap
+            logger.debug("Skipping overlapping RTO sync: member=%s", member.id)
             return
         self.syncing.add(member.id)
         try:
+            logger.info(
+                "Starting RTO verification: member=%s name=%r channel=%s",
+                member.id,
+                member.name,
+                getattr(getattr(member, "voice", None), "channel", None).id
+                if getattr(getattr(member, "voice", None), "channel", None)
+                else None,
+            )
             await self._sync_member_rto(member, waiting_room)
-        except Exception as e:
-            print(f"[SYNC ERROR] {member.name}: {type(e).__name__}: {e}")
+        except Exception:
+            logger.exception("RTO verification failed unexpectedly: member=%s name=%r", member.id, member.name)
         finally:
             self.syncing.discard(member.id)
 
     async def set_callsign_nickname(self, member, callsign):
         member_id = str(member.id)
-        new_nick = f"{callsign} | {member.name}"[:32]
+        new_nick = format_callsign_prefix(callsign, member.name)
+        if not new_nick:
+            logger.warning("Cannot apply callsign nickname with an empty callsign or username: member=%s", member.id)
+            return
         if member.nick == new_nick:
+            logger.debug("Callsign nickname already current: member=%s nickname=%r", member.id, new_nick)
             return
 
         if member_id not in _managed_callsigns:
             previous_nick = member.nick
             linked_name = _links.get(member_id)
-            if linked_name and previous_nick == f"{callsign} | {linked_name}"[:32]:
+            if linked_name and previous_nick == format_callsign_prefix(callsign, linked_name):
                 previous_nick = None
             _managed_callsigns[member_id] = previous_nick
             save_callsign_state()
         try:
             await member.edit(nick=new_nick, reason="ER:LC callsign sync")
-            print(f"[CALLSIGN] Updated {member.name} to {new_nick}")
+            logger.info(
+                "Callsign prefix applied: member=%s username=%r callsign=%r nickname=%r",
+                member.id,
+                member.name,
+                str(callsign).strip(),
+                new_nick,
+            )
         except discord.Forbidden:
             if _managed_callsigns.get(member_id) == member.nick:
                 _managed_callsigns.pop(member_id, None)
                 save_callsign_state()
-            print(f"[CALLSIGN] Cannot edit {member.name}: bot role is too low.")
+            logger.exception("Cannot apply callsign prefix because bot role is too low: member=%s", member.id)
         except discord.HTTPException as e:
-            print(f"[CALLSIGN ERROR] Nickname edit failed for {member.name}: {e}")
+            logger.exception("Callsign nickname update failed: member=%s status=%s", member.id, e.status)
 
     async def restore_callsign_nickname(self, member):
         member_id = str(member.id)
@@ -1055,35 +1260,50 @@ class MainBot(commands.Bot):
             try:
                 await member.edit(nick=previous_nick, reason="ER:LC player left")
             except discord.Forbidden:
-                print(f"[CALLSIGN] Cannot restore {member.name}: bot role is too low.")
+                logger.exception("Cannot restore callsign nickname because bot role is too low: member=%s", member.id)
                 return
             except discord.HTTPException as e:
-                print(f"[CALLSIGN ERROR] Nickname restore failed for {member.name}: {e}")
+                logger.exception("Callsign nickname restore failed: member=%s status=%s", member.id, e.status)
                 return
         _managed_callsigns.pop(member_id, None)
         save_callsign_state()
+        logger.info("Callsign nickname restored: member=%s nickname=%r", member.id, previous_nick)
 
     async def _sync_member_rto(self, member, waiting_room):
         data, status = await fetch_user_game_data(member)
 
         if status == "erlc_error":
             # API hiccup is NOT the player's fault; never kick on it.
-            print(f"[SYNC] ER:LC unavailable, skipping enforcement for {member.name}.")
+            logger.warning("Skipping RTO enforcement because ER:LC lookup failed: member=%s", member.id)
             return
 
         if status != "success" or not data:
+            logger.warning(
+                "RTO verification rejected member: member=%s status=%s reason=identity_not_found",
+                member.id,
+                status,
+            )
             await self.kick_to_waiting_room(
                 member, waiting_room, "Not verified or left game",
                 "Attention player: We could not match your Discord account to a player in the game. Join the game on the correct team, then use the link command in the bot channel.")
             return
 
-        team, callsign = data["team"].lower(), data["callsign"]
+        team = str(data["team"] or "Civilian").strip().casefold()
+        callsign = str(data["callsign"] or "").strip()
+        logger.info(
+            "RTO verification result: member=%s team=%r callsign_present=%s",
+            member.id,
+            team,
+            bool(callsign),
+        )
 
         if not any(k in team for k in EMERGENCY_TEAMS):
+            logger.warning("RTO verification rejected member: member=%s reason=team_not_eligible team=%r", member.id, team)
             await self.kick_to_waiting_room(
                 member, waiting_room, "Switched to Civilian",
                 "Frequency change: You were moved to waiting room because you switched to the civilian team.")
         elif not callsign:
+            logger.warning("RTO verification rejected member: member=%s reason=callsign_missing team=%r", member.id, team)
             await self.kick_to_waiting_room(
                 member, waiting_room, "Dropped callsign",
                 "Attention unit: Please set your in-game callsign before entering RTO.")
@@ -1102,9 +1322,15 @@ class MainBot(commands.Bot):
                         continue
                     for member in list(vc.members):
                         if not member.bot:
+                            logger.debug(
+                                "Periodic RTO scan member: guild=%s member=%s channel=%s",
+                                guild.id,
+                                member.id,
+                                vc.id,
+                            )
                             await self.sync_member_rto(member, waiting_room)
-        except Exception as e:
-            print(f"[LOOP ERROR] auto_sync_loop: {e}")
+        except Exception:
+            logger.exception("Periodic RTO verification loop failed")
 
     @tasks.loop(seconds=15)
     async def callsign_sync_loop(self):
@@ -1113,7 +1339,7 @@ class MainBot(commands.Bot):
             if players is None:
                 return
             live_players = {
-                parse_player_name(player).casefold(): player
+                normalize_player_name(parse_player_name(player)): player
                 for player in players
             }
             for guild in self.guilds:
@@ -1121,14 +1347,14 @@ class MainBot(commands.Bot):
                     if member.bot:
                         continue
                     linked_name = _links.get(str(member.id))
-                    player = live_players.get(linked_name.casefold()) if linked_name else None
+                    player = live_players.get(normalize_player_name(linked_name)) if linked_name else None
                     callsign = player.get("Callsign") if player else None
                     if callsign:
                         await self.set_callsign_nickname(member, callsign)
                     else:
                         await self.restore_callsign_nickname(member)
-        except Exception as e:
-            print(f"[LOOP ERROR] callsign_sync_loop: {type(e).__name__}: {e}")
+        except Exception:
+            logger.exception("Callsign synchronization loop failed")
 
     @auto_sync_loop.before_loop
     @callsign_sync_loop.before_loop
@@ -1314,7 +1540,7 @@ def get_link_owner(roblox_username):
         (
             discord_id
             for discord_id, linked_username in _links.items()
-            if linked_username.casefold() == roblox_username.casefold()
+            if normalize_player_name(linked_username) == normalize_player_name(roblox_username)
         ),
         None,
     )
@@ -1356,7 +1582,7 @@ async def start_manual_link(member, profile):
         (
             parse_player_name(player)
             for player in players
-            if parse_player_name(player).casefold() == roblox_username.casefold()
+            if normalize_player_name(parse_player_name(player)) == normalize_player_name(roblox_username)
         ),
         None,
     )
@@ -1637,6 +1863,15 @@ async def unlink_cmd(interaction: discord.Interaction):
 
 @main_bot.event
 async def on_message(message):
+    logger.info(
+        "Discord message event: message=%s guild=%s channel=%s author=%s author_bot=%s content_length=%d",
+        message.id,
+        getattr(message.guild, "id", None),
+        message.channel.id,
+        message.author.id,
+        message.author.bot,
+        len(message.content or ""),
+    )
     if message.author.bot:
         return
     if main_bot.user.mentioned_in(message) and not message.mention_everyone:
@@ -1650,6 +1885,19 @@ async def on_message(message):
 
 @main_bot.event
 async def on_voice_state_update(member, before, after):
+    logger.info(
+        "Discord voice-state event: guild=%s member=%s name=%r before_channel=%s after_channel=%s "
+        "self_mute=%s self_deaf=%s mute=%s deaf=%s",
+        member.guild.id,
+        member.id,
+        member.name,
+        getattr(before.channel, "id", None),
+        getattr(after.channel, "id", None),
+        after.self_mute,
+        after.self_deaf,
+        after.mute,
+        after.deaf,
+    )
     if member.bot:
         return
     # Only react to actual channel changes (not mute/deafen toggles)
@@ -1658,11 +1906,15 @@ async def on_voice_state_update(member, before, after):
     if after.channel and after.channel.id != WAITING_ROOM_ID and "RTO" in after.channel.name.upper():
         waiting_room = member.guild.get_channel(WAITING_ROOM_ID)
         if waiting_room:
+            logger.info("RTO join detected: member=%s channel=%s", member.id, after.channel.id)
             await main_bot.sync_member_rto(member, waiting_room)
+        else:
+            logger.error("RTO join cannot be verified: waiting room missing guild=%s member=%s", member.guild.id, member.id)
 
 
 @main_bot.event
 async def on_member_remove(member):
+    logger.info("Discord member-remove event: guild=%s member=%s name=%r", member.guild.id, member.id, member.name)
     if str(member.id) in _managed_callsigns:
         _managed_callsigns.pop(str(member.id), None)
         save_callsign_state()
@@ -1782,7 +2034,7 @@ async def handle_enroute_click(interaction: discord.Interaction, tracking_id: st
         (
             candidate
             for candidate in players
-            if parse_player_name(candidate).casefold() == linked_username.casefold()
+            if normalize_player_name(parse_player_name(candidate)) == normalize_player_name(linked_username)
         ),
         None,
     )
@@ -1977,16 +2229,19 @@ async def get_text_channel(key):
     channel_id = TEXT_CHANNELS[key]
     channel = main_bot.get_channel(channel_id)
     if channel:
+        logger.debug("Dispatch text channel resolved from cache: key=%s channel=%s type=%s", key, channel.id, type(channel).__name__)
         return channel
     try:
-        return await main_bot.fetch_channel(channel_id)
-    except Exception as e:
-        print(f"[WEBHOOK] Cannot find '{key}' channel {channel_id}: {type(e).__name__}: {e}")
+        channel = await main_bot.fetch_channel(channel_id)
+        logger.info("Dispatch text channel fetched: key=%s channel=%s type=%s", key, channel.id, type(channel).__name__)
+        return channel
+    except Exception:
+        logger.exception("Could not resolve dispatch text channel: key=%s channel=%s", key, channel_id)
         return None
 
 
-async def handle_911_event(payload: dict):
-    print(f"[WEBHOOK] Call911 payload keys: {list(payload.keys())}")
+async def handle_911_event(payload: dict, event_ref=None):
+    logger.info("Processing Call911 payload: event_ref=%s keys=%s", event_ref, sorted(payload.keys()))
     call_caller = clean_field(payload.get("Caller"), "Unknown Caller", 256)
     call_location = clean_field(payload.get("Location") or payload.get("PositionDescriptor") or payload.get("Position"), "Unknown Location", 256)
     call_details = clean_field(payload.get("Details") or payload.get("Description"), "No details provided", 1024)
@@ -2024,11 +2279,22 @@ async def handle_911_event(payload: dict):
         if department not in departments:
             departments.append(department)
     if not departments:
-        print(f"[DISPATCH] Unknown department {department_value!r}; routing to POLICE.")
+        logger.warning(
+            "Unrecognized call department; using police fallback: event_ref=%s value=%r",
+            event_ref,
+            department_value,
+        )
         departments = ["police"]
     dept_label = " / ".join(dept.upper() for dept in departments)
-    print(f"[DISPATCH] Routing {dept_label} call from {call_caller}")
     tracking_id = uuid.uuid4().hex
+    logger.info(
+        "911 call accepted: event_ref=%s tracking_id=%s call_number=%s departments=%s priority=%s",
+        event_ref,
+        tracking_id,
+        call_number,
+        dept_label,
+        priority,
+    )
     tracked = {
         "call_number": call_number,
         "departments": departments,
@@ -2053,16 +2319,38 @@ async def handle_911_event(payload: dict):
     for dept in departments:
         target = workers.get(dept)
         if target:
-            await target.audio_queue.put((pre_text, call_text))
+            await target.audio_queue.put((tracking_id, pre_text, call_text))
+            logger.info(
+                "Voice announcement queued: tracking_id=%s department=%s worker=%r queue_size=%d",
+                tracking_id,
+                dept,
+                target.bot_name,
+                target.audio_queue.qsize(),
+            )
         else:
-            print(f"[DISPATCH ERROR] No voice worker configured for {dept.upper()}.")
+            logger.error("No voice worker configured: tracking_id=%s department=%s", tracking_id, dept)
 
     channels_to_notify = list(dict.fromkeys(departments + ["staff_log"]))
     for key in channels_to_notify:
         channel = await get_text_channel(key)
         if not channel:
+            logger.error(
+                "911 call channel unavailable: event_ref=%s tracking_id=%s route=%s channel_id=%s",
+                event_ref,
+                tracking_id,
+                key,
+                TEXT_CHANNELS[key],
+            )
             continue
         try:
+            logger.info(
+                "Posting 911 call view: event_ref=%s tracking_id=%s route=%s channel=%s channel_type=%s",
+                event_ref,
+                tracking_id,
+                key,
+                channel.id,
+                type(channel).__name__,
+            )
             message = await channel.send(view=CallDispatchView(tracking_id, tracked))
             tracked["messages"].append(message)
             tracked["message_refs"].append({
@@ -2070,57 +2358,106 @@ async def handle_911_event(payload: dict):
                 "message_id": message.id,
             })
             save_dispatch_calls(main_bot.tracked_calls)
-            print(f"[WEBHOOK] 911 embed posted to {key} log.")
-        except Exception as e:
-            print(f"[WEBHOOK] Could not post 911 embed to {key} log: {type(e).__name__}: {e}")
+            logger.info(
+                "911 call view posted: event_ref=%s tracking_id=%s route=%s channel=%s message=%s",
+                event_ref,
+                tracking_id,
+                key,
+                message.channel.id,
+                message.id,
+            )
+        except Exception:
+            logger.exception(
+                "Could not post 911 call view: event_ref=%s tracking_id=%s route=%s channel=%s",
+                event_ref,
+                tracking_id,
+                key,
+                channel.id,
+            )
     if not tracked["messages"]:
+        logger.error(
+            "911 call was not posted to any channel; removing untracked call: event_ref=%s tracking_id=%s",
+            event_ref,
+            tracking_id,
+        )
         main_bot.tracked_calls.pop(tracking_id, None)
         main_bot.registered_call_views.discard(tracking_id)
         save_dispatch_calls(main_bot.tracked_calls)
     if not ERLC_SERVER_KEY:
-        print("[CALL STATUS] ERLC_SERVER_KEY is missing; live call status cannot be synced.")
+        logger.error("Live call status cannot be synchronized: ERLC_SERVER_KEY is not configured")
 
 
 async def handle_erlc_webhook(request):
+    request_ref = uuid.uuid4().hex[:12]
+    started_at = time.monotonic()
+    logger.info(
+        "ER:LC webhook request received: request=%s method=%s path=%s content_length=%s remote=%s",
+        request_ref,
+        request.method,
+        request.path,
+        request.content_length,
+        request.remote,
+    )
     try:
         raw_body = await request.read()
         signature = request.headers.get("X-Signature-Ed25519")
         timestamp = request.headers.get("X-Signature-Timestamp")
         if not signature or not timestamp:
+            logger.error("ER:LC webhook rejected: request=%s reason=missing_signature_headers", request_ref)
             return web.Response(status=400, text="Missing signature headers")
 
         if not verify_erlc_signature(signature, timestamp, raw_body):
-            print(f"[WEBHOOK ERROR] Invalid Ed25519 signature (header length {len(signature)}).")
+            logger.error(
+                "ER:LC webhook rejected: request=%s reason=invalid_signature signature_length=%d",
+                request_ref,
+                len(signature),
+            )
             return web.Response(status=401, text="Invalid signature")
 
         data = await request.json()
         events = data.get("events", [data]) if isinstance(data, dict) else data
+        if not isinstance(events, list):
+            logger.error("ER:LC webhook rejected: request=%s reason=events_not_a_list", request_ref)
+            return web.Response(status=400, text="Invalid events payload")
+        logger.info("ER:LC webhook signature verified: request=%s body_bytes=%d event_count=%d", request_ref, len(raw_body), len(events))
 
-        for event_payload in events:
+        for event_index, event_payload in enumerate(events):
+            event_ref = f"{request_ref}:{event_index}"
             # One malformed event must not drop the rest of the batch.
             try:
                 if not isinstance(event_payload, dict):
+                    logger.error("ER:LC webhook event skipped: event_ref=%s reason=event_not_an_object type=%s", event_ref, type(event_payload).__name__)
                     continue
                 event_type = event_payload.get("event", event_payload.get("Type", "Unknown"))
-                print(f"[WEBHOOK] Received event: {event_type}")
+                logger.info("ER:LC webhook event received: event_ref=%s event_type=%r keys=%s", event_ref, event_type, sorted(event_payload.keys()))
                 if event_type == "WebhookProbe":
-                    print("[WEBHOOK] Received ER:LC probe. Validated and acknowledged.")
+                    logger.info("ER:LC webhook probe acknowledged: event_ref=%s", event_ref)
                     continue
 
                 payload = event_payload.get("data", event_payload)
                 if isinstance(payload, dict) and isinstance(payload.get("Data"), dict):
                     payload = payload["Data"]
                 if not isinstance(payload, dict):
+                    logger.error("ER:LC webhook event skipped: event_ref=%s reason=data_not_an_object", event_ref)
                     continue
 
                 if event_type == "Call911" or "Caller" in payload:
-                    await handle_911_event(payload)
-            except Exception as e:
-                print(f"[WEBHOOK EVENT ERROR] {type(e).__name__}: {e}")
+                    logger.info("ER:LC call event recognized: event_ref=%s payload_keys=%s", event_ref, sorted(payload.keys()))
+                    await handle_911_event(payload, event_ref=event_ref)
+                else:
+                    logger.info("ER:LC webhook event ignored: event_ref=%s event_type=%r", event_ref, event_type)
+            except Exception:
+                logger.exception("ER:LC webhook event processing failed: event_ref=%s", event_ref)
 
+        logger.info(
+            "ER:LC webhook request completed: request=%s events=%d duration_ms=%.1f",
+            request_ref,
+            len(events),
+            (time.monotonic() - started_at) * 1000,
+        )
         return web.Response(status=200, text="Dispatched")
-    except Exception as e:
-        print(f"[WEBHOOK CRITICAL ERROR] {e}")
+    except Exception:
+        logger.exception("ER:LC webhook request failed: request=%s", request_ref)
         return web.Response(status=400, text="Bad Request")
 
 
@@ -2134,17 +2471,18 @@ async def start_webhook_server():
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", 8080).start()
-    print("[SERVER] Webhook server listening on port 8080")
+    logger.info("Webhook server listening: host=0.0.0.0 port=8080")
 
 
 # --- Startup ---
 async def run_bot(name, client, token):
     try:
+        logger.info("Starting Discord client: name=%r", name)
         await client.start(token)
     except discord.LoginFailure:
-        print(f"[STARTUP ERROR] {name}: invalid token.")
-    except Exception as e:
-        print(f"[STARTUP ERROR] {name} crashed: {type(e).__name__}: {e}")
+        logger.critical("Discord client login failed due to invalid token: name=%r", name)
+    except Exception:
+        logger.exception("Discord client crashed: name=%r", name)
 
 
 async def shutdown_client(client):
@@ -2155,25 +2493,35 @@ async def shutdown_client(client):
             loop_obj.cancel()
     try:
         await client.close()
-    except Exception as e:
-        print(f"[SHUTDOWN] Error closing client: {type(e).__name__}: {e}")
+    except Exception:
+        logger.exception("Error closing Discord client: client=%r", client)
 
 
 async def main():
-    discord.utils.setup_logging(level=logging.INFO)
+    configured_level = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    level = getattr(logging, configured_level, logging.INFO)
+    discord.utils.setup_logging(level=level)
+    logging.getLogger().setLevel(level)
+    logger.setLevel(level)
     if os.getenv("VOICE_DEBUG"):
         logging.getLogger("discord.voice_state").setLevel(logging.DEBUG)
         logging.getLogger("discord.voice_client").setLevel(logging.DEBUG)
-    print(f"[STARTUP] deployment={os.getenv('RAILWAY_DEPLOYMENT_ID', 'local')} replica={os.getenv('RAILWAY_REPLICA_ID', '-')}")
-    print(f"[STARTUP] State directory: {DATA_DIR}")
+    logger.info(
+        "Application startup: deployment=%s replica=%s log_level=%s",
+        os.getenv("RAILWAY_DEPLOYMENT_ID", "local"),
+        os.getenv("RAILWAY_REPLICA_ID", "-"),
+        logging.getLevelName(level),
+    )
+    logger.info("State directory configured: %s", DATA_DIR)
     if RAILWAY_DEPLOYED and not RAILWAY_VOLUME_MOUNT_PATH:
-        print("[STARTUP] WARNING: No Railway volume detected. Mount a volume at /data for persistent state.")
+        logger.warning("No Railway volume detected; state will not persist across redeployments")
     if not shutil.which("ffmpeg"):
-        print("[STARTUP] CRITICAL: ffmpeg not found on PATH. No audio will play.")
+        logger.critical("ffmpeg not found on PATH; no audio can play")
     for var, val in (("MAIN_BOT_TOKEN", MAIN_BOT_TOKEN), ("ERLC_SERVER_KEY", ERLC_SERVER_KEY), ("MELONLY_API_KEY", MELONLY_API_KEY)):
         if not val:
-            print(f"[STARTUP] WARNING: {var} is not set.")
+            logger.warning("Required integration configuration is missing: variable=%s", var)
     if not MAIN_BOT_TOKEN:
+        logger.critical("Main bot cannot start because MAIN_BOT_TOKEN is missing")
         return
 
     stop_event = asyncio.Event()
@@ -2193,7 +2541,7 @@ async def main():
             clients.append(workers[dept])
             jobs.append(run_bot(config["name"], workers[dept], config["token"]))
         else:
-            print(f"[STARTUP] WARNING: no token for {config['name']}; worker disabled.")
+            logger.warning("Worker disabled because its token is missing: worker=%r department=%s", config["name"], dept)
 
     bot_tasks = [asyncio.create_task(j) for j in jobs]
     all_done = asyncio.gather(*bot_tasks)
@@ -2201,7 +2549,7 @@ async def main():
     await asyncio.wait([stopper, all_done], return_when=asyncio.FIRST_COMPLETED)
 
     if stop_event.is_set():
-        print("[SHUTDOWN] Signal received; leaving voice channels and closing bots.")
+        logger.info("Shutdown signal received; leaving voice channels and closing bots")
         await asyncio.gather(*(shutdown_client(c) for c in clients), return_exceptions=True)
         await asyncio.wait([all_done], timeout=10)
     stopper.cancel()
