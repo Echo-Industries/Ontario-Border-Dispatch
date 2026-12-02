@@ -268,6 +268,8 @@
             gap: 14px;
         }
 
+        .call-details { margin-top: 42px; }
+
         .card {
             min-height: 164px;
             padding: 24px;
@@ -395,6 +397,27 @@
                         <span class="card-icon" aria-hidden="true">↔</span>
                         <h2>Unit synchronization</h2>
                         <p>Linked players’ Discord server nicknames reflect their in-game callsign while they are in ER:LC.</p>
+                    </article>
+                </div>
+            </section>
+
+            <section class="call-details" aria-labelledby="call-details-title">
+                <p class="section-label" id="call-details-title">911 call details</p>
+                <div class="cards">
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">◉</span>
+                        <h2>Voice announcement</h2>
+                        <p>Dispatch first asks units to silence the RTO, then reads the caller, call description, and location over the department frequency.</p>
+                    </article>
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">▤</span>
+                        <h2>Call embed</h2>
+                        <p>Department, call number when supplied, priority, caller, location, details, and received time appear with an Enroute button for linked units on an assigned team. Multi-team calls group responders by department.</p>
+                    </article>
+                    <article class="card">
+                        <span class="card-icon" aria-hidden="true">◌</span>
+                        <h2>Priority &amp; completion</h2>
+                        <p>Priority uses green for low, yellow for medium, and red for high. ER:LC location data marks units On scene within 100 units; calls are struck through when cleared or two hours after receipt.</p>
                     </article>
                 </div>
             </section>

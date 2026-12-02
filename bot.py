@@ -9,6 +9,7 @@ import os
 import shutil
 import logging
 import json
+import math
 import signal
 import secrets
 import datetime
@@ -72,7 +73,10 @@ MELONLY_VERIFICATION_API_URL = "https://api.melonly.com/api/v1/verification"
 ERLC_API_URL = "https://api.erlc.gg/v2/server"
 # ER:LC v2 only includes the player list when Players=true is requested.
 ERLC_PLAYERS_URL = f"{ERLC_API_URL}?Players=true"
+ERLC_EMERGENCY_CALLS_URL = f"{ERLC_API_URL}?EmergencyCalls=true&Players=true"
 EMERGENCY_TEAMS = ["police", "sheriff", "fire", "rescue", "transportation", "dot"]
+ON_SCENE_RADIUS = 100
+DEPARTMENT_LABELS = {"police": "Police", "fire": "Fire", "dot": "MOT"}
 
 # -vn: ignore any embedded cover art/video stream. -loglevel error: hide harmless bitrate warnings.
 FFMPEG_KWARGS = {"options": "-vn -loglevel error"}
@@ -96,6 +100,7 @@ DEFAULT_DATA_DIR = (
 DATA_DIR = Path(os.getenv("DATA_DIR") or DEFAULT_DATA_DIR)
 LINKS_PATH = DATA_DIR / "links.json"
 CALLSIGN_STATE_PATH = DATA_DIR / "callsign_state.json"
+DISPATCH_CALLS_PATH = DATA_DIR / "dispatch_calls.json"
 _links = {}          # discord_id (str) -> ER:LC username
 _pending_links = {}  # discord_id (str) -> {"name", "code", "expires", "created", "attempts"}
 _managed_callsigns = {}  # discord_id (str) -> previous Discord server nickname
@@ -172,6 +177,76 @@ def save_callsign_state():
         os.replace(tmp, CALLSIGN_STATE_PATH)
     except Exception as e:
         print(f"[CALLSIGN ERROR] Could not save nickname state: {e}")
+
+
+def load_dispatch_calls():
+    try:
+        calls = json.loads(DISPATCH_CALLS_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"[CALL STATUS ERROR] Could not load dispatch calls: {e}")
+        return {}
+
+    if not isinstance(calls, dict):
+        print("[CALL STATUS ERROR] Saved dispatch calls are not a JSON object.")
+        return {}
+    valid_calls = {}
+    for tracking_id, tracked in calls.items():
+        if not isinstance(tracked, dict):
+            continue
+        try:
+            tracked["created_at"] = float(tracked["created_at"])
+        except (KeyError, TypeError, ValueError):
+            print(f"[CALL STATUS ERROR] Skipping saved call {tracking_id} with no valid creation time.")
+            continue
+        if not isinstance(tracked.get("departments"), list):
+            tracked["departments"] = ["police"]
+        if tracked.get("priority") not in {"low", "medium", "high"}:
+            tracked["priority"] = "medium"
+        tracked.setdefault("caller", "Unknown Caller")
+        tracked.setdefault("location", "Unknown Location")
+        tracked.setdefault("details", "No details provided")
+        tracked.setdefault("call_number", None)
+        tracked.setdefault("observed_active", False)
+        tracked.setdefault("completed", False)
+        tracked.setdefault("message_refs", [])
+        tracked.setdefault("responders", {})
+        tracked["message_refs"] = [
+            reference
+            for reference in tracked["message_refs"]
+            if isinstance(reference, dict)
+        ]
+        tracked["responders"] = {
+            str(discord_id): responder
+            for discord_id, responder in tracked["responders"].items()
+            if isinstance(responder, dict)
+            and responder.get("department") in DEPARTMENT_LABELS
+            and responder.get("callsign")
+        } if isinstance(tracked["responders"], dict) else {}
+        tracked["messages"] = []
+        valid_calls[tracking_id] = tracked
+    return valid_calls
+
+
+def save_dispatch_calls(calls):
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        serializable_calls = {}
+        for tracking_id, tracked in calls.items():
+            saved_call = {
+                key: value
+                for key, value in tracked.items()
+                if key != "messages"
+            }
+            serializable_calls[tracking_id] = saved_call
+        temporary = DISPATCH_CALLS_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(serializable_calls, indent=2), encoding="utf-8")
+        os.replace(temporary, DISPATCH_CALLS_PATH)
+        return True
+    except (OSError, TypeError, ValueError) as e:
+        print(f"[CALL STATUS ERROR] Could not save dispatch calls: {e}")
+        return False
 
 
 load_callsign_state()
@@ -653,6 +728,9 @@ class MainBot(commands.Bot):
         self.warning_lock = asyncio.Lock()
         self.syncing = set()
         self._announced = False
+        self.tracked_calls = load_dispatch_calls()
+        self.registered_call_views = set()
+        self._calls_restored = False
 
     async def setup_hook(self):
         await self.tree.sync()
@@ -660,28 +738,72 @@ class MainBot(commands.Bot):
         self.callsign_sync_loop.start()
         self.waiting_room_timeout_loop.start()
         self.team_monitor_loop.start()
+        self.register_tracked_call_views()
 
         print(f"[MAIN] Ontario Border Dispatch online. (discord.py v{discord.__version__})")
         if not DAVEY_INSTALLED:
             print("[MAIN] CRITICAL WARNING: 'davey' is missing. E2EE voice will fail (silent audio)!")
 
     async def on_ready(self):
+        if not self._calls_restored:
+            await self.restore_tracked_call_messages()
+            self._calls_restored = True
+        if not self.sync_call_completion.is_running():
+            self.sync_call_completion.start()
         if self._announced:  # on_ready fires on every reconnect; announce once
             return
         self._announced = True
-        embed = discord.Embed(
-            description="## <:signal:1568381854497906738> Dispatch System Online\nOntario Border Dispatch and all departmental worker bots are now active and monitoring frequencies.",
-            color=discord.Color.green(),
-            timestamp=datetime.datetime.now(datetime.timezone.utc),
-        )
-        embed.set_footer(text="Ontario Border Dispatch System")
         for channel_id in TEXT_CHANNELS.values():
             channel = self.get_channel(channel_id)
             if channel:
                 try:
-                    await channel.send(embed=embed)
-                except discord.HTTPException:
-                    pass
+                    await channel.send(view=StartupNotificationView())
+                except discord.HTTPException as e:
+                    print(f"[STARTUP] Could not post online notification to {channel_id}: {e}")
+
+    def register_tracked_call_views(self):
+        for tracking_id, tracked in self.tracked_calls.items():
+            if tracking_id in self.registered_call_views:
+                continue
+            view_data = tracked
+            if tracked.get("completed"):
+                view_data = {**tracked, "completed": False}
+            self.add_view(CallDispatchView(tracking_id, view_data))
+            self.registered_call_views.add(tracking_id)
+
+    async def restore_tracked_call_messages(self):
+        self.register_tracked_call_views()
+        for tracked in self.tracked_calls.values():
+            known_messages = {
+                (message.channel.id, message.id)
+                for message in tracked["messages"]
+            }
+            for reference in tracked.get("message_refs", []):
+                if not isinstance(reference, dict):
+                    continue
+                try:
+                    channel_id = int(reference["channel_id"])
+                    message_id = int(reference["message_id"])
+                except (KeyError, TypeError, ValueError):
+                    print("[CALL STATUS ERROR] Invalid saved Discord message reference.")
+                    continue
+                if (channel_id, message_id) in known_messages:
+                    continue
+                try:
+                    channel = self.get_channel(channel_id) or await self.fetch_channel(channel_id)
+                    message = await channel.fetch_message(message_id)
+                except discord.NotFound:
+                    tracked["message_refs"] = [
+                        item for item in tracked["message_refs"]
+                        if item.get("message_id") != message_id
+                    ]
+                    save_dispatch_calls(self.tracked_calls)
+                    continue
+                except discord.HTTPException as e:
+                    print(f"[CALL STATUS] Could not restore call message {message_id}: {e}")
+                    continue
+                tracked["messages"].append(message)
+                known_messages.add((channel_id, message_id))
 
     async def play_waiting_room_warning(self, text: str):
         channel = self.get_channel(WAITING_ROOM_ID)
@@ -707,6 +829,137 @@ class MainBot(commands.Bot):
                 print(f"[WARNING AUDIO ERROR] {type(e).__name__}: {e}")
             finally:
                 safe_remove(filename)
+
+    async def refresh_call_messages(self, tracking_id):
+        tracked = self.tracked_calls.get(tracking_id)
+        if not tracked:
+            return True
+        if tracked.get("message_refs") and not tracked["messages"]:
+            return False
+
+        updated = True
+        for message in list(tracked["messages"]):
+            try:
+                await message.edit(view=CallDispatchView(tracking_id, tracked))
+            except discord.NotFound:
+                tracked["messages"].remove(message)
+                tracked["message_refs"] = [
+                    reference
+                    for reference in tracked.get("message_refs", [])
+                    if str(reference.get("message_id")) != str(message.id)
+                ]
+            except discord.HTTPException as e:
+                updated = False
+                print(f"[CALL STATUS] Could not update call message {message.id}: {e}")
+        save_dispatch_calls(self.tracked_calls)
+        return updated
+
+    async def complete_tracked_call(self, tracking_id, reason):
+        tracked = self.tracked_calls.get(tracking_id)
+        if not tracked:
+            return
+        tracked["completed"] = True
+        tracked["completion_reason"] = reason
+        tracked["completed_at"] = time.time()
+        save_dispatch_calls(self.tracked_calls)
+        if await self.refresh_call_messages(tracking_id):
+            self.tracked_calls.pop(tracking_id, None)
+            self.registered_call_views.discard(tracking_id)
+            save_dispatch_calls(self.tracked_calls)
+
+    @tasks.loop(seconds=15)
+    async def sync_call_completion(self):
+        if not self.tracked_calls:
+            return
+
+        data = None
+        if ERLC_SERVER_KEY:
+            try:
+                async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+                    async with session.get(
+                        ERLC_EMERGENCY_CALLS_URL,
+                        headers={"server-key": ERLC_SERVER_KEY},
+                    ) as response:
+                        if response.status == 429:
+                            retry_after = float(response.headers.get("Retry-After", "15"))
+                            print(f"[CALL STATUS] ER:LC rate limited the call check; retrying in {retry_after:g}s.")
+                            await asyncio.sleep(retry_after)
+                        elif response.status != 200:
+                            print(f"[CALL STATUS] ER:LC call check returned HTTP {response.status}.")
+                        else:
+                            data = await response.json(content_type=None)
+            except Exception as e:
+                print(f"[CALL STATUS] Could not fetch ER:LC calls: {type(e).__name__}: {e}")
+
+        live_calls = data.get("EmergencyCalls") if isinstance(data, dict) else None
+        players = data.get("Players") if isinstance(data, dict) else None
+        if live_calls is not None and not isinstance(live_calls, list):
+            print("[CALL STATUS] ER:LC response contained an invalid EmergencyCalls list.")
+            live_calls = None
+        if players is not None and not isinstance(players, list):
+            print("[CALL STATUS] ER:LC response contained an invalid Players list.")
+            players = None
+        live_by_number = {
+            str(call["CallNumber"]): call
+            for call in live_calls or []
+            if isinstance(call, dict) and call.get("CallNumber") is not None
+        }
+        players_by_name = {
+            parse_player_name(player).casefold(): player
+            for player in players or []
+            if isinstance(player, dict) and parse_player_name(player)
+        }
+
+        await self.restore_tracked_call_messages()
+        now = time.time()
+        for tracking_id, tracked in list(self.tracked_calls.items()):
+            if tracked.get("completed"):
+                if await self.refresh_call_messages(tracking_id):
+                    self.tracked_calls.pop(tracking_id, None)
+                    self.registered_call_views.discard(tracking_id)
+                    save_dispatch_calls(self.tracked_calls)
+                continue
+            if now - tracked["created_at"] >= 2 * 60 * 60:
+                await self.complete_tracked_call(tracking_id, "Automatically closed after two hours.")
+                continue
+            if live_calls is None:
+                continue
+
+            if not tracked.get("call_number"):
+                matches = [
+                    call
+                    for call in live_by_number.values()
+                    if matches_erlc_call(tracked, call)
+                ]
+                if len(matches) == 1:
+                    tracked["call_number"] = str(matches[0]["CallNumber"])
+                    save_dispatch_calls(self.tracked_calls)
+            call_record = live_by_number.get(str(tracked.get("call_number") or ""))
+            if call_record:
+                if not tracked.get("observed_active"):
+                    tracked["observed_active"] = True
+                    save_dispatch_calls(self.tracked_calls)
+            elif tracked.get("observed_active"):
+                await self.complete_tracked_call(tracking_id, "ER:LC no longer reports this call as active.")
+                continue
+
+            if not call_record or players is None:
+                continue
+            responders_changed = False
+            for discord_id, responder in tracked.get("responders", {}).items():
+                linked_username = _links.get(str(discord_id))
+                player = players_by_name.get(linked_username.casefold()) if linked_username else None
+                on_scene = bool(player and is_player_near_call(player, call_record))
+                if responder.get("on_scene") != on_scene:
+                    responder["on_scene"] = on_scene
+                    responders_changed = True
+            if responders_changed:
+                save_dispatch_calls(self.tracked_calls)
+                await self.refresh_call_messages(tracking_id)
+
+    @sync_call_completion.before_loop
+    async def before_call_completion_sync(self):
+        await self.wait_until_ready()
 
     @tasks.loop(minutes=1)
     async def waiting_room_timeout_loop(self):
@@ -893,7 +1146,7 @@ def logo_file():
     return discord.File(LOGO_PATH, filename="bot_logo.jpg") if LOGO_PATH.exists() else None
 
 
-def get_botinfo_embed():
+def get_botinfo_view():
     unix_start = int(main_bot.start_time)
     desc = (
         "## <:bot:1568382041672917193> Bot Information\n"
@@ -904,13 +1157,31 @@ def get_botinfo_embed():
         f"**<:settings:1568382499187462306> Worker Nodes:** {len(workers)} active departmental bots\n"
         f"**<:mic:1568379901978091651> Voice Protocol:** `davey` (E2EE {'Enabled' if DAVEY_INSTALLED else 'MISSING'})\n"
     )
-    embed = discord.Embed(description=desc, color=discord.Color.blurple())
+    summary = discord.ui.TextDisplay(desc)
     if LOGO_PATH.exists():
-        embed.set_thumbnail(url="attachment://bot_logo.jpg")
-    embed.add_field(name="<:github:1568382792385962044> Developer", value="[Krypton Peak Technologies](https://kryptonpeak.com)", inline=True)
-    embed.add_field(name="<:shield:1568383105188892823> Monitoring", value=f"{len(EMERGENCY_TEAMS)} Emergency Teams", inline=True)
-    embed.set_footer(text="Ontario Border Dispatch System")
-    return embed
+        summary = discord.ui.Section(
+            summary,
+            accessory=discord.ui.Thumbnail(
+                "attachment://bot_logo.jpg",
+                description="Ontario Border Dispatch logo",
+            ),
+        )
+
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(
+        discord.ui.Container(
+            summary,
+            discord.ui.Separator(),
+            discord.ui.TextDisplay(
+                "**<:github:1568382792385962044> Developer:** "
+                "[Krypton Peak Technologies](https://kryptonpeak.com)\n"
+                f"**<:shield:1568383105188892823> Monitoring:** {len(EMERGENCY_TEAMS)} emergency teams"
+            ),
+            discord.ui.Separator(),
+            discord.ui.TextDisplay("-# Ontario Border Dispatch System"),
+        )
+    )
+    return view
 
 
 @main_bot.tree.command(name="botinfo", description="Displays system information about the dispatch bot")
@@ -919,7 +1190,7 @@ async def botinfo(interaction: discord.Interaction):
         await interaction.response.send_message(f"❌ Commands can only be used in designated bot channels (e.g., <#{ALLOWED_COMMAND_CHANNELS[0]}>).", ephemeral=True)
         return
     file = logo_file()
-    kwargs = {"embed": get_botinfo_embed()}
+    kwargs = {"view": get_botinfo_view()}
     if file:
         kwargs["file"] = file
     await interaction.response.send_message(**kwargs)
@@ -931,9 +1202,12 @@ async def botstatus(interaction: discord.Interaction):
         await interaction.response.send_message(f"❌ Commands can only be used in designated bot channels (e.g., <#{ALLOWED_COMMAND_CHANNELS[0]}>).", ephemeral=True)
         return
 
-    desc = "## <:signal:1568381854497906738> Dispatch Network Status\nLive connection metrics and monitoring statuses for the main router and all departmental workers."
-    embed = discord.Embed(description=desc, color=discord.Color.green())
-    embed.add_field(name="Main Dispatch (Sync & Routing)", value=f"<:goodsignal:1568399560622211143> Online ({round(main_bot.latency * 1000)}ms)", inline=False)
+    status_lines = [
+        "## <:signal:1568381854497906738> Dispatch Network Status",
+        "Live connection metrics and monitoring statuses for the main router and all departmental workers.",
+        "",
+        f"**Main Dispatch (Sync & Routing):** <:goodsignal:1568399560622211143> Online ({round(main_bot.latency * 1000)}ms)",
+    ]
 
     for dept, worker in workers.items():
         if worker.is_ready():
@@ -944,12 +1218,20 @@ async def botstatus(interaction: discord.Interaction):
                 status += "\n⚠️ Not connected to voice"
         else:
             status = "🔴 Offline / Disconnected"
-            embed.color = discord.Color.red()
-        embed.add_field(name=f"{worker.bot_name} ({dept.upper()})", value=status, inline=False)
-
-    embed.add_field(name="<:world:1568399069385203722> Webhook Server", value="<:port:1568429510666231938> Online (Port 8080)", inline=False)
-    embed.set_footer(text="Ontario Border Dispatch System")
-    await interaction.response.send_message(embed=embed)
+        status_lines.append(f"**{worker.bot_name} ({dept.upper()}):** {status}")
+    status_lines.append(
+        "**<:world:1568399069385203722> Webhook Server:** "
+        "<:port:1568429510666231938> Online (Port 8080)"
+    )
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(
+        discord.ui.Container(
+            discord.ui.TextDisplay("\n".join(status_lines)),
+            discord.ui.Separator(),
+            discord.ui.TextDisplay("-# Ontario Border Dispatch System"),
+        )
+    )
+    await interaction.response.send_message(view=view)
 
 
 def _wrong_channel_msg():
@@ -1168,7 +1450,7 @@ class RobloxProfileButton(discord.ui.Button):
         if view.profile["source"] == "melonly":
             link_result = save_account_link(str(view.owner_id), view.profile["username"])
             if link_result == "saved":
-                response_text = f"✅ Roblox profile linked successfully: **{view.profile['username']}**."
+                response_text = f"Roblox profile linked successfully, **{view.profile['username']}**."
             elif link_result == "already_linked":
                 response_text = "❌ That Roblox account is already linked to another Discord account."
             else:
@@ -1213,6 +1495,7 @@ class RobloxAccountPromptView(discord.ui.LayoutView):
                     "I couldn't retrieve a Melonly-verified profile for your Discord account.\n"
                     "Enter your Roblox username or user ID to look up your profile."
                 ),
+                discord.ui.Separator(),
                 discord.ui.ActionRow(RobloxAccountFormButton()),
             )
         )
@@ -1358,7 +1641,7 @@ async def on_message(message):
         return
     if main_bot.user.mentioned_in(message) and not message.mention_everyone:
         file = logo_file()
-        kwargs = {"embed": get_botinfo_embed()}
+        kwargs = {"view": get_botinfo_view()}
         if file:
             kwargs["file"] = file
         await message.channel.send(**kwargs)
@@ -1430,6 +1713,266 @@ def clean_field(value, default, limit=1024):
     return (text or default)[:limit]
 
 
+def classify_call_priority(payload: dict, details: str) -> str:
+    explicit_priority = str(payload.get("Priority") or payload.get("Severity") or "").strip().lower()
+    if explicit_priority in {"low", "medium", "high"}:
+        return explicit_priority
+
+    description = details.lower()
+    high_risk_terms = (
+        r"\b(shoot(?:ing)?|gun|weapon|fire|explosion|crash|injur(?:y|ies|ed)|"
+        r"unconscious|trapped|robbery|assault|stabbing|hostage)\b"
+    )
+    if re.search(high_risk_terms, description):
+        return "high"
+    if re.search(r"\b(noise complaint|parking complaint|non[- ]?emergency|minor issue)\b", description):
+        return "low"
+    return "medium"
+
+
+def matches_erlc_call(tracked: dict, live_call: dict) -> bool:
+    details = str(tracked.get("details") or "").strip().casefold()
+    location = str(tracked.get("location") or "").strip().casefold()
+    live_details = str(live_call.get("Description") or "").strip().casefold()
+    live_location = str(
+        live_call.get("PositionDescriptor") or live_call.get("Position") or ""
+    ).strip().casefold()
+    if not details or not location or details != live_details or location != live_location:
+        return False
+
+    caller_id = str(tracked.get("caller") or "").split(":")[-1]
+    live_caller_id = str(live_call.get("Caller") or "")
+    return not caller_id.isdecimal() or caller_id == live_caller_id
+
+
+async def handle_enroute_click(interaction: discord.Interaction, tracking_id: str):
+    tracked = main_bot.tracked_calls.get(tracking_id)
+    if not tracked or tracked.get("completed"):
+        await interaction.response.send_message(
+            "This call is no longer active.",
+            ephemeral=True,
+        )
+        return
+
+    discord_id = str(interaction.user.id)
+    linked_username = _links.get(discord_id)
+    if not linked_username:
+        await interaction.response.send_message(
+            "Link your Discord account with `/link` before responding to calls.",
+            ephemeral=True,
+        )
+        return
+    if discord_id in tracked["responders"]:
+        await interaction.response.send_message(
+            "You are already listed as responding to this call.",
+            ephemeral=True,
+        )
+        return
+
+    await interaction.response.defer(ephemeral=True)
+    players = await fetch_erlc_players()
+    if players is None:
+        await interaction.followup.send(
+            "ER:LC is unavailable right now, so I couldn't verify your team and callsign.",
+            ephemeral=True,
+        )
+        return
+
+    player = next(
+        (
+            candidate
+            for candidate in players
+            if parse_player_name(candidate).casefold() == linked_username.casefold()
+        ),
+        None,
+    )
+    if player is None:
+        await interaction.followup.send(
+            "I couldn't find your linked account in the ER:LC server.",
+            ephemeral=True,
+        )
+        return
+
+    if main_bot.tracked_calls.get(tracking_id) is not tracked or tracked.get("completed"):
+        await interaction.followup.send(
+            "This call has already been completed.",
+            ephemeral=True,
+        )
+        return
+    if discord_id in tracked["responders"]:
+        await interaction.followup.send(
+            "You are already listed as responding to this call.",
+            ephemeral=True,
+        )
+        return
+    department = department_for_player_team(player.get("Team"))
+    if department not in tracked["departments"]:
+        await interaction.followup.send(
+            "Your current ER:LC team is not assigned to this call.",
+            ephemeral=True,
+        )
+        return
+    callsign = str(player.get("Callsign") or "").strip()
+    if not callsign:
+        await interaction.followup.send(
+            "Set an in-game callsign before responding to calls.",
+            ephemeral=True,
+        )
+        return
+
+    tracked["responders"][discord_id] = {
+        "callsign": callsign[:64],
+        "department": department,
+        "on_scene": False,
+    }
+    if not save_dispatch_calls(main_bot.tracked_calls):
+        tracked["responders"].pop(discord_id, None)
+        await interaction.followup.send(
+            "I couldn't save your response status. Please try again.",
+            ephemeral=True,
+        )
+        return
+    await main_bot.refresh_call_messages(tracking_id)
+    await interaction.followup.send(
+        f"You're enroute as **{callsign}**.",
+        ephemeral=True,
+    )
+
+
+def department_for_player_team(team: str):
+    normalized = str(team or "").strip().lower()
+    if any(term in normalized for term in ("police", "sheriff", "law enforcement")):
+        return "police"
+    if any(term in normalized for term in ("fire", "rescue", "ems", "medical", "ambulance")):
+        return "fire"
+    if "transport" in normalized or normalized == "mot" or normalized == "dot":
+        return "dot"
+    return None
+
+
+def is_player_near_call(player: dict, call: dict) -> bool:
+    player_location = player.get("Location")
+    call_position = call.get("Position")
+    if not isinstance(player_location, dict) or not isinstance(call_position, (list, tuple)) or len(call_position) < 2:
+        return False
+    try:
+        player_x = float(player_location["LocationX"])
+        player_z = float(player_location["LocationZ"])
+        call_x = float(call_position[0])
+        call_z = float(call_position[1])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not all(math.isfinite(value) for value in (player_x, player_z, call_x, call_z)):
+        return False
+    return math.hypot(player_x - call_x, player_z - call_z) <= ON_SCENE_RADIUS
+
+
+def responding_units_text(tracked: dict) -> str:
+    departments = tracked.get("departments", [])
+    responders = tracked.get("responders", {})
+    groups = departments if len(departments) > 1 else [departments[0] if departments else "police"]
+    sections = []
+    for department in groups:
+        units = [
+            responder
+            for responder in responders.values()
+            if responder.get("department") == department
+        ]
+        units.sort(key=lambda responder: str(responder.get("callsign") or "").casefold())
+        heading = (
+            f"**Responding units — {DEPARTMENT_LABELS.get(department, department.upper())}:**"
+            if len(departments) > 1
+            else "**Responding units:**"
+        )
+        entries = [
+            f"- {unit['callsign']}{' (On scene)' if unit.get('on_scene') else ''}"
+            for unit in units
+        ] or ["- None yet"]
+        sections.append("\n".join([heading, *entries]))
+    return "\n\n".join(sections)
+
+
+def call_information_text(tracked: dict) -> str:
+    department_label = " / ".join(
+        DEPARTMENT_LABELS.get(department, department.upper())
+        for department in tracked.get("departments", [])
+    )
+    lines = [
+        f"### <:phonecall:1568426067620798526> 911 Dispatch — {department_label}",
+    ]
+    if tracked.get("call_number"):
+        lines.append(f"**Call #:** {tracked['call_number']}")
+    lines.extend([
+        f"**Priority:** {tracked['priority'].upper()}",
+        f"**Caller:** {tracked['caller']}",
+        f"**Location:** {tracked['location']}",
+        f"**Details:** {tracked['details']}",
+        f"**Received:** <t:{int(tracked['created_at'])}:F>",
+    ])
+    if tracked.get("completed"):
+        lines.append(f"**Status:** {tracked.get('completion_reason', 'Call completed.')}")
+        lines = [f"~~{line}~~" if line else line for line in lines]
+    return "\n".join(lines)
+
+
+class EnrouteButton(discord.ui.Button):
+    def __init__(self, tracking_id):
+        super().__init__(
+            label="Enroute",
+            style=discord.ButtonStyle.primary,
+            custom_id=f"obd:enroute:{tracking_id}",
+        )
+        self.tracking_id = tracking_id
+
+    async def callback(self, interaction):
+        await handle_enroute_click(interaction, self.tracking_id)
+
+
+class CallDispatchView(discord.ui.LayoutView):
+    def __init__(self, tracking_id, tracked):
+        super().__init__(timeout=None)
+        call_text = call_information_text(tracked)
+        responder_text = responding_units_text(tracked)
+        if tracked.get("completed"):
+            responder_text = "\n".join(
+                f"~~{line}~~" if line else line
+                for line in responder_text.splitlines()
+            )
+        children = [discord.ui.TextDisplay(call_text)]
+        if not tracked.get("completed"):
+            children.append(discord.ui.ActionRow(EnrouteButton(tracking_id)))
+        children.extend([
+            discord.ui.Separator(spacing=discord.SeparatorSpacing.large),
+            discord.ui.TextDisplay(responder_text),
+        ])
+        priority_colors = {
+            "low": discord.Color.green(),
+            "medium": discord.Color.yellow(),
+            "high": discord.Color.red(),
+        }
+        self.add_item(
+            discord.ui.Container(
+                *children,
+                accent_color=priority_colors.get(tracked.get("priority")),
+            )
+        )
+
+
+class StartupNotificationView(discord.ui.LayoutView):
+    def __init__(self):
+        super().__init__(timeout=None)
+        self.add_item(
+            discord.ui.Container(
+                discord.ui.TextDisplay(
+                    "## <:signal:1568381854497906738> Dispatch System Online\n"
+                    "Ontario Border Dispatch and all departmental worker bots are now active and monitoring frequencies."
+                ),
+                discord.ui.Separator(),
+                discord.ui.TextDisplay("-# Ontario Border Dispatch System"),
+            )
+        )
+
+
 async def get_text_channel(key):
     channel_id = TEXT_CHANNELS[key]
     channel = main_bot.get_channel(channel_id)
@@ -1447,6 +1990,9 @@ async def handle_911_event(payload: dict):
     call_caller = clean_field(payload.get("Caller"), "Unknown Caller", 256)
     call_location = clean_field(payload.get("Location") or payload.get("PositionDescriptor") or payload.get("Position"), "Unknown Location", 256)
     call_details = clean_field(payload.get("Details") or payload.get("Description"), "No details provided", 1024)
+    priority = classify_call_priority(payload, call_details)
+    call_number = payload.get("CallNumber")
+    call_number = str(call_number) if call_number is not None else None
     department_value = payload.get("Department") or payload.get("Team") or "police"
     department_values = department_value if isinstance(department_value, (list, tuple, set)) else [department_value]
     department_names = [
@@ -1482,6 +2028,24 @@ async def handle_911_event(payload: dict):
         departments = ["police"]
     dept_label = " / ".join(dept.upper() for dept in departments)
     print(f"[DISPATCH] Routing {dept_label} call from {call_caller}")
+    tracking_id = uuid.uuid4().hex
+    tracked = {
+        "call_number": call_number,
+        "departments": departments,
+        "priority": priority,
+        "caller": call_caller,
+        "location": call_location,
+        "details": call_details,
+        "call_position": payload.get("Position"),
+        "created_at": time.time(),
+        "observed_active": False,
+        "responders": {},
+        "message_refs": [],
+        "messages": [],
+        "completed": False,
+    }
+    main_bot.tracked_calls[tracking_id] = tracked
+    main_bot.registered_call_views.add(tracking_id)
 
     # Audio first (unchanged behaviour), then the embeds; each isolated so one failure can't block the other.
     pre_text = "There is an incoming call, please silence the RTO."
@@ -1493,30 +2057,28 @@ async def handle_911_event(payload: dict):
         else:
             print(f"[DISPATCH ERROR] No voice worker configured for {dept.upper()}.")
 
-    try:
-        embed = discord.Embed(
-            description=f"## <:phonecall:1568426067620798526> 911 Dispatch - {dept_label}",
-            color=discord.Color.red() if "fire" in departments else discord.Color.blue(),
-            timestamp=datetime.datetime.now(datetime.timezone.utc),
-        )
-        embed.add_field(name="Caller", value=call_caller, inline=True)
-        embed.add_field(name="Location", value=call_location, inline=True)
-        embed.add_field(name="Details", value=call_details, inline=False)
-        embed.set_footer(text="Ontario Border Roleplay System")
-    except Exception as e:
-        print(f"[WEBHOOK] Could not build 911 embed: {type(e).__name__}: {e}")
-        return
-
     channels_to_notify = list(dict.fromkeys(departments + ["staff_log"]))
     for key in channels_to_notify:
         channel = await get_text_channel(key)
         if not channel:
             continue
         try:
-            await channel.send(embed=embed)
+            message = await channel.send(view=CallDispatchView(tracking_id, tracked))
+            tracked["messages"].append(message)
+            tracked["message_refs"].append({
+                "channel_id": message.channel.id,
+                "message_id": message.id,
+            })
+            save_dispatch_calls(main_bot.tracked_calls)
             print(f"[WEBHOOK] 911 embed posted to {key} log.")
         except Exception as e:
             print(f"[WEBHOOK] Could not post 911 embed to {key} log: {type(e).__name__}: {e}")
+    if not tracked["messages"]:
+        main_bot.tracked_calls.pop(tracking_id, None)
+        main_bot.registered_call_views.discard(tracking_id)
+        save_dispatch_calls(main_bot.tracked_calls)
+    if not ERLC_SERVER_KEY:
+        print("[CALL STATUS] ERLC_SERVER_KEY is missing; live call status cannot be synced.")
 
 
 async def handle_erlc_webhook(request):
@@ -1587,7 +2149,7 @@ async def run_bot(name, client, token):
 
 async def shutdown_client(client):
     """Stop background loops (so nothing reconnects) and close the client, which leaves voice cleanly."""
-    for name in ("connection_watcher", "auto_sync_loop", "callsign_sync_loop", "waiting_room_timeout_loop", "team_monitor_loop"):
+    for name in ("connection_watcher", "auto_sync_loop", "callsign_sync_loop", "waiting_room_timeout_loop", "team_monitor_loop", "sync_call_completion"):
         loop_obj = getattr(client, name, None)
         if loop_obj is not None:
             loop_obj.cancel()
