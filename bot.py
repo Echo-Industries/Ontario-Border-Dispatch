@@ -2838,7 +2838,7 @@ async def cad_guild_roles(discord_id, force=False):
     cached = _cad_member_roles.get(str(discord_id))
     if not force and cached and now - cached[0] < CAD_ROLE_CACHE_TTL:
         return cached[1]
-    if not MAIN_BOT_TOKEN:
+    if not MAIN_BOT_TOKEN or not CAD_GUILD_ID:
         return None
     async with _cad_role_lock:
         cached = _cad_member_roles.get(str(discord_id))
@@ -2850,16 +2850,23 @@ async def cad_guild_roles(discord_id, force=False):
                 async with session.get(url, headers={"Authorization": f"Bot {MAIN_BOT_TOKEN}"}) as response:
                     if response.status == 404:
                         return set()
-                    if response.status != 200:
-                        logger.error("CAD guild-member check failed: status=%s", response.status)
-                        return None
-                    member = await response.json(content_type=None)
+                    if response.status == 200:
+                        member = await response.json(content_type=None)
+                        roles = {str(role) for role in member.get("roles", [])} if isinstance(member, dict) else set()
+                        _cad_member_roles[str(discord_id)] = (time.monotonic(), roles)
+                        return roles
+                    logger.error("CAD guild-member check failed: status=%s", response.status)
         except (aiohttp.ClientError, asyncio.TimeoutError):
             logger.exception("CAD guild-member check failed")
-            return None
-        roles = {str(role) for role in member.get("roles", [])} if isinstance(member, dict) else set()
-        _cad_member_roles[str(discord_id)] = (time.monotonic(), roles)
-        return roles
+
+        if CAD_GUILD_ID.isdecimal() and str(discord_id).isdecimal():
+            guild = main_bot.get_guild(int(CAD_GUILD_ID))
+            guild_member = guild.get_member(int(discord_id)) if guild else None
+            if guild_member is not None:
+                roles = {str(role.id) for role in guild_member.roles}
+                _cad_member_roles[str(discord_id)] = (time.monotonic(), roles)
+                return roles
+        return None
 
 
 async def cad_oauth_callback(request):
@@ -3141,7 +3148,7 @@ async def cad_internal_authorize(request):
     config = CAD_DEPARTMENTS.get(department)
     if not discord_id or not config:
         return cad_json_error("Invalid CAD authorization payload.", 400)
-    roles = await cad_guild_roles(discord_id, force=True)
+    roles = await cad_guild_roles(discord_id)
     if roles is None:
         return cad_json_error("Discord membership could not be checked.", 503)
     if config["role_id"] not in roles:
@@ -3150,8 +3157,7 @@ async def cad_internal_authorize(request):
     if snapshot is None:
         return cad_json_error("ER:LC is unavailable.", 503)
     players = snapshot[0]
-    linked_name = _links.get(discord_id)
-    own_player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    own_player = await resolve_linked_player(discord_id, players)
     if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
         return cad_json_error("Join your linked account to your department in ER:LC.", 403)
     return web.json_response({"authorized": True, "own_username": parse_player_name(own_player)}, headers={"Cache-Control": "no-store"})
@@ -3237,8 +3243,7 @@ async def cad_internal_authorize_request(payload):
     if snapshot is None:
         return None
     players, emergency_calls = snapshot
-    linked_name = _links.get(discord_id)
-    own_player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    own_player = await resolve_linked_player(discord_id, players)
     if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
         return None
     return department, own_player, players, emergency_calls

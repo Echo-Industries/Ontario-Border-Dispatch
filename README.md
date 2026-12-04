@@ -64,4 +64,4 @@ The matching variables `CAD_DISPATCH_LOGO`, `CAD_CBSA_LOGO`, `CAD_OPP_LOGO`, `CA
 
 ## CAD background photos
 
-The CAD sign-in page rotates through photos from `assets/cad/backgrounds/`. Add `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif` files to that folder. Photos are listed alphabetically, change every 5 seconds, and are shown with a 50% blur. With no photos, the sign-in page keeps the plain dark background.
+The CAD sign-in page rotates through photos from `assets/cad/backgrounds/`. Add `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif` files to that folder. Photos are listed alphabetically, change every 5 seconds, and are shown with a 25% blur. With no photos, the sign-in page keeps the plain dark background.

@@ -227,7 +227,15 @@ async def cad_departments(request):
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return web.json_response({"error": "CAD authorization service is unavailable."}, status=503, headers={"Cache-Control": "no-store"})
     if any(status not in (200, 403) for status, _ in results):
-        return web.json_response({"error": "CAD authorization could not be checked. Try again shortly."}, status=503, headers={"Cache-Control": "no-store"})
+        message = next(
+            (
+                data.get("error")
+                for status, data in results
+                if status not in (200, 403) and isinstance(data, dict) and data.get("error")
+            ),
+            "CAD authorization could not be checked. Try again shortly.",
+        )
+        return web.json_response({"error": message}, status=503, headers={"Cache-Control": "no-store"})
     allowed = [name for name, (status, _) in zip(names, results) if status == 200]
     return web.json_response({"departments": allowed}, headers={"Cache-Control": "no-store"})
 
