@@ -1,3 +1,4 @@
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -35,6 +36,107 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.department_for_player_team("Police"), "police")
         self.assertEqual(bot.department_for_player_team("Fire & Rescue"), "fire")
         self.assertEqual(bot.department_for_player_team("Department of Transportation"), "dot")
+
+
+class RtoStrikeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.member_id = 987654321
+        self.member = SimpleNamespace(
+            id=self.member_id,
+            name="DiscordUser",
+            voice=SimpleNamespace(channel=SimpleNamespace(id=5, name="RTO 1")),
+            move_to=AsyncMock(),
+        )
+        self.waiting_room = SimpleNamespace(id=9)
+        self.client = bot.main_bot
+        self.client._forget_rto_member(self.member_id)
+        self.warning = patch.object(self.client, "play_waiting_room_warning", new=AsyncMock())
+        self.warning.start()
+
+    def tearDown(self):
+        self.warning.stop()
+        self.client._forget_rto_member(self.member_id)
+
+    async def _fail_check(self):
+        await self.client.kick_to_waiting_room(self.member, self.waiting_room, "Not verified", "warning")
+
+    async def test_member_is_not_kicked_during_join_grace_period(self):
+        self.client.rto_entered_at[self.member_id] = time.monotonic()
+        await self._fail_check()
+        await self._fail_check()
+        self.member.move_to.assert_not_awaited()
+        self.assertNotIn(self.member_id, self.client.rto_strikes)
+
+    async def test_two_strikes_must_be_spaced_apart_before_kick(self):
+        self.client.rto_entered_at[self.member_id] = time.monotonic() - 300
+        await self._fail_check()
+        await self._fail_check()  # same stale snapshot seen by the join event and the loop
+        self.member.move_to.assert_not_awaited()
+        self.client.rto_last_strike[self.member_id] -= bot.RTO_STRIKE_SPACING_SECONDS
+        await self._fail_check()
+        self.member.move_to.assert_awaited_once()
+
+    async def test_old_strike_expires_instead_of_combining_with_a_new_miss(self):
+        now = time.monotonic()
+        self.client.rto_entered_at[self.member_id] = now - 600
+        self.client.rto_strikes[self.member_id] = 1
+        self.client.rto_last_strike[self.member_id] = now - bot.RTO_STRIKE_WINDOW_SECONDS - 1
+        await self._fail_check()
+        self.member.move_to.assert_not_awaited()
+        self.assertEqual(self.client.rto_strikes[self.member_id], 1)
+
+
+class CallNumberReuseTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.client = bot.main_bot
+        for name, value in (
+            ("tracked_calls", {}),
+            ("seen_call_numbers", set()),
+            ("call_first_seen", {}),
+            ("registered_call_views", set()),
+            ("_calls_baselined", True),
+        ):
+            patcher = patch.object(self.client, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for patcher in (
+            patch.object(bot, "workers", {}),
+            patch.object(bot, "get_text_channel", new=AsyncMock(return_value=None)),
+            patch("bot.save_dispatch_calls"),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def test_completed_call_does_not_block_reused_call_number(self):
+        self.client.tracked_calls["old"] = {"call_number": "9", "completed": True}
+        with self.assertLogs(bot.logger, level="INFO") as logs:
+            await bot.handle_911_event({"Caller": "Caller", "CallNumber": 9}, event_ref="webhook")
+        self.assertTrue(any("911 call accepted" in line for line in logs.output))
+
+    async def test_active_call_with_same_number_is_still_ignored(self):
+        self.client.tracked_calls["old"] = {"call_number": "9", "completed": False}
+        with self.assertLogs(bot.logger, level="WARNING") as logs:
+            await bot.handle_911_event({"Caller": "Caller", "CallNumber": 9}, event_ref="webhook")
+        self.assertTrue(any("Duplicate active call ignored" in line for line in logs.output))
+        self.assertEqual(len(self.client.tracked_calls), 1)
+
+    async def test_polling_redispatches_number_after_it_leaves_live_list(self):
+        handle = AsyncMock()
+        call = {"CallNumber": 5, "Caller": "1:2"}
+        self.client.seen_call_numbers.add("5")
+        self.client.call_first_seen["5"] = time.monotonic() - 100
+        with patch("bot.handle_911_event", new=handle):
+            await self.client.dispatch_untracked_calls([], [])
+            self.assertNotIn("5", self.client.seen_call_numbers)
+            await self.client.dispatch_untracked_calls([call], [])
+        handle.assert_awaited_once()
+
+    async def test_polling_does_not_redispatch_active_tracked_call(self):
+        handle = AsyncMock()
+        self.client.tracked_calls["t"] = {"call_number": "7", "completed": False}
+        with patch("bot.handle_911_event", new=handle):
+            await self.client.dispatch_untracked_calls([{"CallNumber": 7}], [])
+        handle.assert_not_awaited()
 
 
 if __name__ == "__main__":

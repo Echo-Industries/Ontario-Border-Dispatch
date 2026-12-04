@@ -3,74 +3,48 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#050608">
+  <meta name="theme-color" content="#0a0a0a">
   <title>Ontario Border Dispatch CAD</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <style>
     :root {
       color-scheme: dark;
-      --bg: #050608;
-      --ink: #c6cfd7;
-      --muted: #73808c;
-      --dim: #46505b;
-      --surface: #0a0c10;
-      --surface-raised: #10141a;
-      --surface-header: #0d1015;
-      --line: #1d242c;
-      --line-bright: #2b3642;
-      --accent: #4c7a96;
-      --accent-glow: rgba(76, 122, 150, 0.14);
-      --green: #3c7d65;
-      --green-deep: #10211b;
-      --red: #a63834;
-      --red-deep: #241010;
-      --amber: #9b7029;
-      --amber-deep: #21190c;
-      --blue: #44728e;
-      --card-radius: 16px;
-      --font-display: "Rajdhani", "Arial Narrow", sans-serif;
-      --font-body: "Inter", system-ui, sans-serif;
-      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+      --bg: #0a0a0a;
+      --ink: #f4f4f5;
+      --muted: #a1a1aa;
+      --dim: #71717a;
+      --surface: #0f0f11;
+      --surface-raised: #17171a;
+      --surface-header: #111113;
+      --line: #222226;
+      --line-bright: #2e2e33;
+      --accent: #d4d4d8;
+      --accent-glow: rgba(255, 255, 255, 0.06);
+      --green: #4ade80;
+      --green-deep: #0f2318;
+      --red: #f87171;
+      --red-deep: #2a1313;
+      --amber: #fbbf24;
+      --amber-deep: #2a200c;
+      --blue: #60a5fa;
+      --card-radius: 14px;
+      --hero-blur: 10px;
+      --font-display: "Poppins", system-ui, sans-serif;
+      --font-body: "Poppins", system-ui, sans-serif;
+      --font-mono: "Poppins", system-ui, sans-serif;
     }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body { background: var(--bg); }
     body {
       margin: 0;
       min-height: 100vh;
       color: var(--ink);
       font-family: var(--font-body);
-      background:
-        radial-gradient(circle at 82% -10%, rgba(76, 122, 150, 0.08), transparent 34rem),
-        radial-gradient(circle at 12% 90%, rgba(45, 72, 92, 0.06), transparent 28rem),
-        linear-gradient(rgba(140, 165, 185, 0.018) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(140, 165, 185, 0.018) 1px, transparent 1px),
-        var(--bg);
-      background-size: auto, auto, 28px 28px, 28px 28px, auto;
-    }
-    body:before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      z-index: -1;
-      pointer-events: none;
-      background:
-        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 4px);
-      mask-image: linear-gradient(to bottom, black, transparent 92%);
-    }
-    body:after {
-      content: "OBD-CAD  /  LIVE OPERATIONS  /  SECURE DEPARTMENT VIEW";
-      position: fixed;
-      right: 16px;
-      bottom: 46px;
-      z-index: 900;
-      color: rgba(115, 128, 140, 0.22);
-      font: 600 8px var(--font-mono);
-      letter-spacing: .18em;
-      writing-mode: vertical-rl;
-      pointer-events: none;
+      background: var(--bg);
     }
     button, a { font: inherit; }
     button { color: inherit; }
@@ -86,22 +60,9 @@
       align-items: center;
       justify-content: space-between;
       gap: 18px;
-      border: 1px solid var(--line-bright);
+      border: 1px solid var(--line);
       border-radius: var(--card-radius);
-      background: rgba(10, 12, 16, 0.96);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px rgba(255, 255, 255, 0.02);
-    }
-    .topbar:before {
-      content: "DISPATCH CONTROL";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
-      color: rgba(115, 128, 140, 0.28);
-      font: 600 9px var(--font-mono);
-      letter-spacing: .28em;
-      white-space: nowrap;
-      pointer-events: none;
+      background: var(--surface);
     }
     .brand {
       position: relative;
@@ -112,31 +73,15 @@
       color: var(--ink);
       text-decoration: none;
     }
-    .brand:before {
-      content: "OBD";
-      position: absolute;
-      width: 28px;
-      height: 28px;
-      left: 3px;
-      display: grid;
-      place-items: center;
-      border: 1px solid rgba(76, 122, 150, 0.55);
-      border-radius: 50%;
-      color: #a9bac7;
-      background: #0a0d11;
-      font: 700 8px var(--font-mono);
-      letter-spacing: .04em;
-      box-shadow: inset 0 0 0 2px #0a0d11, inset 0 0 0 3px rgba(76, 122, 150, 0.16);
-      z-index: 2;
-    }
     .brand img {
       width: 34px;
       height: 34px;
       border: 1px solid var(--line-bright);
-      border-radius: 8px;
+      border-radius: 50%;
       object-fit: cover;
-      opacity: .16;
+      transition: transform .45s cubic-bezier(.2, .75, .2, 1), box-shadow .45s;
     }
+    .brand:hover img, .brand:focus-visible img { transform: scale(1.08) rotate(-5deg); box-shadow: 0 0 20px var(--accent-glow); }
     .brand-copy { line-height: 1.08; margin-left: 2px; }
     .brand-name {
       font-family: var(--font-display);
@@ -147,6 +92,7 @@
       color: var(--ink);
     }
     .brand-sub {
+      display: block;
       margin-top: 2px;
       color: var(--muted);
       font-family: var(--font-mono);
@@ -210,17 +156,7 @@
       padding: 0 10px;
       animation: cad-slide-down .5s cubic-bezier(.2, .75, .2, 1) both;
     }
-    .page-heading:before, .page-heading:after {
-      content: "";
-      position: absolute;
-      width: 10px;
-      height: 10px;
-      opacity: .6;
-      pointer-events: none;
-    }
-    .page-heading:before { left: 0; top: 4px; border-left: 1px solid var(--accent); border-top: 1px solid var(--accent); }
-    .page-heading:after { right: 0; bottom: 4px; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
-    .eyebrow {
+    .page-heading {
       color: var(--accent);
       font-family: var(--font-mono);
       font-size: 9px;
@@ -250,15 +186,6 @@
       overflow: hidden;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
-    .stats:before {
-      content: "SYSTEM / LIVE";
-      position: absolute;
-      right: 12px;
-      top: -16px;
-      color: rgba(115, 128, 140, 0.55);
-      font: 600 7px var(--font-mono);
-      letter-spacing: .16em;
-    }
     .stat { min-width: 78px; height: 40px; padding: 5px 12px; border-left: 1px solid var(--line); }
     .stat:first-child { border-left: 0; }
     .stat strong { display: block; font-family: var(--font-mono); font-size: 16px; font-weight: 700; line-height: 1.05; color: var(--ink); }
@@ -277,15 +204,6 @@
       overflow: hidden;
       box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), inset 0 1px rgba(255, 255, 255, 0.02);
     }
-    .workspace:before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 700;
-      border: 1px solid rgba(76, 122, 150, 0.08);
-      border-radius: var(--card-radius);
-      pointer-events: none;
-    }
 
     /* Incident Queue Rail */
     .incident-rail {
@@ -296,16 +214,6 @@
       border-right: 1px solid var(--line);
       background: var(--surface);
     }
-    .incident-rail:before, .detail:before {
-      content: "";
-      position: absolute;
-      width: 28px;
-      height: 28px;
-      opacity: .22;
-      pointer-events: none;
-    }
-    .incident-rail:before { left: 8px; bottom: 8px; border-left: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
-    .detail:before { right: 8px; bottom: 8px; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
     .rail-heading, .detail-heading, .map-toolbar {
       position: relative;
       min-height: 38px;
@@ -315,17 +223,6 @@
       padding: 0 12px;
       border-bottom: 1px solid var(--line);
       background: var(--surface-header);
-    }
-    .rail-heading:after, .detail-heading:after, .map-toolbar:after {
-      content: "";
-      position: absolute;
-      right: 9px;
-      top: 8px;
-      width: 14px;
-      height: 14px;
-      border-top: 1px solid rgba(76, 122, 150, 0.25);
-      border-right: 1px solid rgba(76, 122, 150, 0.25);
-      pointer-events: none;
     }
     .rail-heading strong, .detail-heading strong {
       font-family: var(--font-mono);
@@ -353,15 +250,6 @@
       cursor: pointer;
       animation: cad-row-in .35s cubic-bezier(.2, .75, .2, 1) both;
     }
-    .incident-item:after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(90deg, transparent, rgba(76, 122, 150, 0.05), transparent);
-      transform: translateX(-110%);
-      transition: transform .35s;
-    }
-    .incident-item:hover:after { transform: translateX(110%); }
     .incident-item:hover, .incident-item.active { background: var(--surface-raised); }
     .incident-item.active { box-shadow: inset 3px 0 var(--accent), inset 0 0 20px rgba(76, 122, 150, 0.06); }
     .incident-priority { width: 4px; height: 100%; background: var(--dim); }
@@ -409,33 +297,6 @@
       background-size: 48px 48px, 48px 48px, 12px 12px;
       filter: saturate(.58) contrast(1.1) brightness(.84);
     }
-    #map:before {
-      content: "";
-      position: absolute;
-      z-index: 401;
-      left: 0;
-      right: 0;
-      height: 100px;
-      top: -100px;
-      pointer-events: none;
-      background: linear-gradient(180deg, transparent, rgba(76, 122, 150, 0.05), transparent);
-      animation: tactical-scan 7s linear infinite;
-    }
-    #map:after {
-      content: "ER:LC WORLD GRID  /  LIVE VECTOR  /  XZ COORDINATES";
-      position: absolute;
-      z-index: 400;
-      right: 10px;
-      bottom: 10px;
-      padding: 4px 8px;
-      border: 1px solid var(--line-bright);
-      border-radius: 6px;
-      background: rgba(10, 12, 16, 0.9);
-      color: var(--muted);
-      font: 600 8px var(--font-mono);
-      letter-spacing: .12em;
-      pointer-events: none;
-    }
     .leaflet-container { background: transparent; font-family: var(--font-body); }
     .leaflet-control-zoom a { border-color: var(--line-bright) !important; background: var(--surface-raised) !important; color: var(--ink) !important; }
     .leaflet-control-attribution { display: none; }
@@ -479,16 +340,6 @@
       transform: rotate(45deg);
     }
     .call-marker span { transform: rotate(-45deg); }
-    .unit-marker:before, .call-marker:before {
-      content: "";
-      position: absolute;
-      inset: -6px;
-      border: 1px solid currentColor;
-      border-radius: 8px;
-      opacity: .12;
-      animation: tactical-ring 2.4s ease-out infinite;
-      pointer-events: none;
-    }
     .legend {
       min-height: 30px;
       gap: 16px;
@@ -537,15 +388,6 @@
       border-radius: 12px;
       background: linear-gradient(135deg, var(--surface-raised), var(--surface));
     }
-    .profile-row:before {
-      content: "AUTHORIZED PERSONNEL";
-      position: absolute;
-      right: 10px;
-      top: 7px;
-      color: rgba(115, 128, 140, 0.42);
-      font: 600 7px var(--font-mono);
-      letter-spacing: .12em;
-    }
     .headshot {
       width: 54px;
       height: 54px;
@@ -578,14 +420,6 @@
       letter-spacing: .08em;
       text-transform: uppercase;
     }
-    .badge:after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.06), transparent 80%);
-      transform: translateX(-120%);
-      animation: tactical-shimmer 4s ease-in-out infinite;
-    }
     .badge.priority-high { border-color: var(--red); background: var(--red-deep); color: #cfa2a0; }
     .badge.priority-medium { border-color: var(--amber); background: var(--amber-deep); color: #cbb282; }
     .fields {
@@ -612,92 +446,213 @@
     }
     .detail-section strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; }
 
-    /* Error Banner */
-    .error-banner {
-      display: none;
-      margin: 0 0 10px;
-      padding: 10px 14px;
-      border: 1px solid rgba(155, 112, 41, 0.45);
-      border-left: 3px solid var(--amber);
-      border-radius: 12px;
-      background: linear-gradient(90deg, rgba(155, 112, 41, 0.14), rgba(155, 112, 41, 0.03));
-      color: #c8b084;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.5;
-      animation: cad-slide-down .4s both;
-    }
-
-    /* Department Auth Gate */
-    .gate {
-      display: none;
-      width: min(100%, 860px);
-      min-height: calc(100vh - 140px);
-      margin: 0 auto;
-      padding: 6vh 0;
-      animation: cad-arrive .65s cubic-bezier(.2, .75, .2, 1) both;
-    }
-    .gate-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: center; width: 100%; }
-    .gate-title {
-      margin: 8px 0 14px;
-      font-family: var(--font-display);
-      font-size: clamp(40px, 6vw, 64px);
-      font-weight: 700;
-      line-height: .92;
-      letter-spacing: .04em;
-      text-transform: uppercase;
-      color: var(--ink);
-    }
-    .gate-title span { display: block; color: var(--accent); }
-    .gate-copy { max-width: 440px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.75; }
-    .gate-box {
-      padding: 20px;
-      border: 1px solid var(--line-bright);
-      border-radius: var(--card-radius);
-      background: linear-gradient(135deg, rgba(76, 122, 150, 0.05), transparent 45%), var(--surface);
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
-    }
-    .gate-box h2 { margin: 0 0 4px; font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
-    .gate-box p { margin: 0 0 14px; color: var(--muted); font-family: var(--font-mono); font-size: 10px; line-height: 1.6; }
-    .department-list { display: grid; gap: 8px; }
-    .department-link {
-      position: relative;
-      overflow: hidden;
-      display: grid;
-      grid-template-columns: 34px minmax(0, 1fr) 16px;
-      align-items: center;
+    /* Toast notifications */
+    .toast-stack {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
       gap: 10px;
-      min-height: 54px;
-      padding: 0 14px;
-      border: 1px solid var(--line-bright);
-      border-radius: 12px;
-      background: var(--surface-raised);
-      color: var(--ink);
-      text-decoration: none;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      text-align: left;
-      transition: transform .18s, border-color .18s, background .18s, box-shadow .18s;
+      width: min(360px, calc(100vw - 36px));
+      pointer-events: none;
     }
-    .department-link:before {
+    .toast {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 12px 14px;
+      overflow: hidden;
+      border: 1px solid var(--line-bright);
+      border-left: 3px solid var(--toast-accent, var(--amber));
+      border-radius: 12px;
+      background: rgba(16, 16, 18, 0.94);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(10px);
+      color: var(--ink);
+      font-family: var(--font-body);
+      font-size: 13px;
+      line-height: 1.45;
+      pointer-events: auto;
+      animation: toast-in .42s cubic-bezier(.2, .8, .2, 1) both;
+    }
+    .toast.leaving { animation: toast-out .3s ease-in both; }
+    .toast-error { --toast-accent: #c96b6b; }
+    .toast-warning { --toast-accent: var(--amber); }
+    .toast-message { flex: 1; }
+    .toast-close {
+      padding: 0 2px;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .toast-close:hover { color: var(--ink); }
+    .toast::after {
       content: "";
       position: absolute;
       left: 0;
-      top: 0;
       bottom: 0;
-      width: 2px;
-      background: var(--accent);
-      opacity: .45;
+      width: 100%;
+      height: 2px;
+      background: var(--toast-accent, var(--amber));
+      opacity: .7;
+      transform-origin: left;
+      animation: toast-progress 6s linear both;
     }
-    .department-link:hover {
-      transform: translateX(4px);
-      border-color: var(--accent);
-      background: #151b22;
-      box-shadow: -3px 0 14px rgba(76, 122, 150, 0.14);
+    @keyframes toast-in {
+      from { opacity: 0; transform: translateX(28px) scale(.97); }
+      to { opacity: 1; transform: none; }
     }
-    .department-link:hover:before { opacity: 1; }
-    .department-link span:last-child { color: var(--accent); font-size: 14px; text-align: right; }
-    .gate-foot { margin-top: 14px; color: var(--dim); font-family: var(--font-mono); font-size: 9px; line-height: 1.6; }
+    @keyframes toast-out {
+      to { opacity: 0; transform: translateX(28px) scale(.97); }
+    }
+    @keyframes toast-progress {
+      from { transform: scaleX(1); }
+      to { transform: scaleX(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .toast, .toast.leaving, .toast::after { animation-duration: .01ms; }
+    }
+
+    /* Department Auth Gate: split login layout */
+    .gate {
+      display: none;
+      width: 100%;
+      margin: 0;
+      padding: 0;
+      animation: cad-arrive .65s cubic-bezier(.2, .75, .2, 1) both;
+    }
+    .gate-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      min-height: calc(100vh - 110px);
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: var(--card-radius);
+      background: var(--bg);
+    }
+    .gate-hero {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      min-height: 480px;
+      padding: 48px;
+      overflow: hidden;
+      border-right: 1px solid var(--line);
+      background: radial-gradient(ellipse at 30% 15%, #1c2a31 0%, #111113 60%, #0b0b0c 100%);
+    }
+    .hero-track {
+      position: absolute;
+      inset: -32px;
+      display: flex;
+      filter: blur(var(--hero-blur));
+      transition: transform 900ms cubic-bezier(.4, 0, .2, 1);
+      will-change: transform;
+    }
+    .hero-slide {
+      flex: 0 0 100%;
+      height: 100%;
+      background-size: cover;
+      background-position: center;
+    }
+    .hero-shade {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(10, 10, 10, 0.2) 0%, rgba(10, 10, 10, 0.55) 55%, rgba(10, 10, 10, 0.9) 100%);
+    }
+    .hero-copy { position: relative; max-width: 560px; }
+    .gate-title {
+      margin: 0 0 14px;
+      color: #f4f4f5;
+      font-family: var(--font-display);
+      font-size: clamp(26px, 3vw, 36px);
+      font-weight: 500;
+      line-height: 1.25;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .gate-copy { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
+    .hero-credits { position: relative; margin-top: 56px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+    .gate-panel {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 48px 32px;
+      background: var(--bg);
+    }
+    .gate-login { width: min(100%, 380px); text-align: center; }
+    .gate-login h2 {
+      margin: 0 0 12px;
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 34px;
+      font-weight: 600;
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .gate-login-copy { margin: 0 0 28px; color: var(--muted); font-size: 14px; line-height: 1.65; }
+    .department-list { display: grid; gap: 10px; }
+    .department-link {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) 16px;
+      align-items: center;
+      gap: 12px;
+      min-height: 48px;
+      padding: 0 20px;
+      border: 0;
+      border-radius: 999px;
+      background: #2a2a2d;
+      color: var(--ink);
+      text-decoration: none;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 500;
+      text-align: left;
+      transition: background .18s, transform .18s;
+    }
+    .department-link:hover { background: #3a3a3e; }
+    .department-link:active { transform: scale(.99); }
+    .department-link:focus-visible, .tool-button:focus-visible, .text-button:focus-visible, .text-link:focus-visible, .discord-button:focus-visible { outline: 2px solid #9ab8cc; outline-offset: 3px; }
+    .department-link img { width: 28px; height: 28px; object-fit: contain; }
+    .department-link span:last-child { color: var(--muted); text-align: right; }
+    .discord-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 48px;
+      padding: 0 20px;
+      border-radius: 999px;
+      background: #2a2a2d;
+      color: #fff;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: background .18s, transform .18s;
+    }
+    .discord-button:hover { background: #3a3a3e; }
+    .discord-button:active { transform: scale(.99); }
+    .picker-actions { display: flex; justify-content: center; gap: 18px; margin-top: 18px; }
+    .text-link {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font-family: var(--font-body);
+      font-size: 13px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .text-link:hover { color: var(--ink); }
+    .gate-foot { margin-top: 22px; color: var(--dim); font-size: 12px; line-height: 1.6; }
 
     /* Footer */
     .footer {
@@ -718,14 +673,34 @@
       letter-spacing: .06em;
     }
 
+    /* Gate screens: the login card and footer read as one card. The script sets inline display:block on the gate, so !important is needed to make it a flex column that fills the page. */
+    body.gate-view .main { display: flex; flex-direction: column; padding: 10px 10px 0; }
+    body.gate-view .gate { display: flex !important; flex: 1; flex-direction: column; }
+    body.gate-view .gate-split {
+      flex: 1;
+      border-radius: var(--card-radius) var(--card-radius) 0 0;
+    }
+    body.gate-view .footer {
+      height: 34px;
+      margin: 0 10px 10px;
+      border: 1px solid var(--line);
+      border-top: 0;
+      border-radius: 0 0 var(--card-radius) var(--card-radius);
+      background: var(--bg);
+    }
+
+    .footer-end { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .footer-brand { display: flex; align-items: center; gap: 8px; margin-left: 14px; color: var(--dim); font-size: 10px; letter-spacing: .02em; }
+    .footer-brand span, .footer-brand a { white-space: nowrap; }
+    .footer-brand a { color: var(--muted); text-decoration: none; }
+    .footer-brand a:hover { color: var(--ink); }
+    .footer-brand .kp-logo { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line-bright); }
+
     @keyframes cad-arrive { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
     @keyframes cad-slide-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-fade-in { from { opacity: 0; } to { opacity: 1; } }
     @keyframes cad-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-pulse { 50% { opacity: .4; box-shadow: 0 0 3px var(--green); } }
-    @keyframes tactical-scan { 0% { transform: translateY(-100px); } 100% { transform: translateY(calc(100vh + 200px)); } }
-    @keyframes tactical-ring { 0% { opacity: .18; transform: scale(.75); } 100% { opacity: 0; transform: scale(1.55); } }
-    @keyframes tactical-shimmer { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
 
     @media (max-width: 1100px) {
       .workspace { grid-template-columns: 190px minmax(320px, 1fr) 280px; }
@@ -734,11 +709,10 @@
       .topbar { margin: 6px 6px 0; }
       .workspace { grid-template-columns: 170px minmax(300px, 1fr) 265px; }
       .stats { gap: 0; }
-      .gate-grid { gap: 20px; }
+      .gate-hero { padding: 36px; }
     }
     @media (max-width: 700px) {
       .topbar { height: 50px; margin: 6px 6px 0; padding: 0 12px; }
-      .topbar:before { display: none; }
       .brand-name { font-size: 14px; }
       .brand-sub { display: none; }
       .brand img { width: 30px; height: 30px; }
@@ -761,49 +735,71 @@
       #map { min-height: 360px; }
       .legend-note { display: none; }
       .detail { min-height: 300px; }
-      .gate { padding: 4vh 4px; }
-      .gate-grid { grid-template-columns: 1fr; gap: 22px; }
-      .gate-box { width: 100%; }
+      .gate { padding: 0; }
+      .gate-split { grid-template-columns: 1fr; min-height: 0; }
+      .gate-hero { min-height: 300px; padding: 28px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .gate-panel { padding: 36px 24px; }
+      .gate-login h2 { font-size: 28px; }
       .footer { height: auto; min-height: 32px; margin: 0 6px 6px; padding: 8px 12px; }
+      body.gate-view .main { padding: 6px 6px 0; }
+      body.gate-view .footer { height: auto; min-height: 32px; margin: 0 6px 6px; padding: 8px 12px; }
     }
     @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
     }
   </style>
 </head>
 <body>
   <div class="shell">
-    <header class="topbar">
-      <a class="brand" href="/">
+    <header class="topbar" id="topbar">
+      <a class="brand" href="/cad">
         <img src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="">
         <span class="brand-copy"><span class="brand-name">Ontario Border Dispatch</span><span class="brand-sub">Computer aided dispatch</span></span>
       </a>
       <div class="top-actions">
         <div class="live-state"><span class="live-dot" id="liveDot"></span><span id="liveText">Awaiting authorization</span></div>
         <div class="user-chip" id="userChip" hidden><img id="discordAvatar" alt=""><span id="discordName"></span></div>
+        <button class="text-button" id="switchDepartment" type="button" hidden title="Choose a different department">Departments</button>
         <button class="text-button" id="logoutButton" type="button" hidden title="Sign out of the CAD">Sign out</button>
       </div>
     </header>
     <main class="main">
-      <div class="error-banner" id="errorBanner" role="status"></div>
       <section class="gate" id="gate">
-        <div class="gate-grid">
-          <div>
-            <div class="eyebrow">Ontario Border Roleplay · Dispatch operations</div>
-            <h1 class="gate-title">Department <span>CAD</span></h1>
-            <p class="gate-copy">Live calls and field units for authorized department members. Sign in with Discord, hold your department role, and be active on that team in ER:LC.</p>
+        <div class="gate-split">
+          <div class="gate-hero">
+            <div class="hero-track" id="heroTrack" aria-hidden="true"></div>
+            <div class="hero-shade" aria-hidden="true"></div>
+            <div class="hero-copy">
+              <h1 class="gate-title">Department CAD for Ontario Border Roleplay</h1>
+              <p class="gate-copy">Live calls and field units for authorized department members. Sign in with Discord, hold your department role, and be active on that team in ER:LC.</p>
+            </div>
+            <div class="hero-credits">Made by Ontario Border Dispatch<br>Department access managed through Discord roles</div>
           </div>
-          <div class="gate-box">
-            <h2>Select department</h2>
-            <p>Access is checked against your Discord role and linked in-game account.</p>
-            <nav class="department-list" aria-label="CAD departments">
-              <a class="department-link" href="/auth/discord?department=cbsa"><img src="/assets/cad/cbsa.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Canada Border Services Agency</span><span aria-hidden="true">↗</span></a>
-              <a class="department-link" href="/auth/discord?department=opp"><img src="/assets/cad/opp.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Provincial Patrol</span><span aria-hidden="true">↗</span></a>
-              <a class="department-link" href="/auth/discord?department=fire"><img src="/assets/cad/fire.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Border Fire Service</span><span aria-hidden="true">↗</span></a>
-              <a class="department-link" href="/auth/discord?department=dot"><img src="/assets/cad/dot.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Border Department of Transportation</span><span aria-hidden="true">↗</span></a>
-            </nav>
-            <div class="gate-foot">Department data is restricted to members with the matching role who are currently in-game on that team.</div>
-          </div>
+          <section class="gate-panel">
+            <div class="gate-login">
+              <div id="signInPanel">
+                <h2>Log in</h2>
+                <p class="gate-login-copy">Sign in with your Discord account, then choose the department you want to view. Access is checked against your Discord role and linked in-game account.</p>
+                <a class="discord-button" href="/auth/discord">Sign in with Discord<span aria-hidden="true">↗</span></a>
+              </div>
+              <div id="departmentPicker" hidden>
+                <h2>Choose department</h2>
+                <p class="gate-login-copy">Select the department you want to view. Only departments your account is authorized for are listed.</p>
+                <nav class="department-list" aria-label="CAD departments">
+                  <button class="department-link" id="choose-cbsa" type="button" hidden><img src="/assets/cad/cbsa.png" alt=""><span>Canada Border Services Agency</span><span aria-hidden="true">→</span></button>
+                  <button class="department-link" id="choose-opp" type="button" hidden><img src="/assets/cad/opp.png" alt=""><span>Ontario Provincial Patrol</span><span aria-hidden="true">→</span></button>
+                  <button class="department-link" id="choose-fire" type="button" hidden><img src="/assets/cad/fire.png" alt=""><span>Ontario Border Fire Service</span><span aria-hidden="true">→</span></button>
+                  <button class="department-link" id="choose-dot" type="button" hidden><img src="/assets/cad/dot.png" alt=""><span>Ontario Border Department of Transportation</span><span aria-hidden="true">→</span></button>
+                </nav>
+                <p class="gate-login-copy" id="pickerEmpty" hidden>No CAD department is available for this Discord account. Confirm your department role and that your linked account is on that team in ER:LC.</p>
+                <div class="picker-actions">
+                  <button class="text-link" id="pickerBack" type="button" hidden>Back to live CAD</button>
+                  <a class="text-link" href="/auth/logout">Sign out</a>
+                </div>
+              </div>
+              <div class="gate-foot">Department data is restricted to members with the matching role who are currently in-game on that team.</div>
+            </div>
+          </section>
         </div>
       </section>
       <section id="cadApp" hidden>
@@ -841,14 +837,16 @@
         </div>
       </section>
     </main>
-    <footer class="footer"><span>ONTARIO BORDER DISPATCH · AUTHORIZED DEPARTMENT ACCESS</span><span id="discordFooter"></span></footer>
+    <footer class="footer"><span>ONTARIO BORDER DISPATCH · AUTHORIZED DEPARTMENT ACCESS</span><div class="footer-end"><span id="discordFooter"></span><div class="footer-brand"><img class="kp-logo" src="/KryptonPeak%20Logo.png" alt=""><span>Product of KryptonPeak Technologies</span><a href="https://kryptonpeak.com" target="_blank" rel="noopener noreferrer">kryptonpeak.com ↗</a></div></div></footer>
+    <div class="toast-stack" id="toastStack" aria-live="polite"></div>
   </div>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const byId = (id) => document.getElementById(id);
     const gate = byId("gate");
     const app = byId("cadApp");
-    const banner = byId("errorBanner");
+    const SIGN_IN_PROMPT = "Sign in with Discord to access the CAD.";
+    const TOAST_LIMIT = 4;
     const unitMarkers = new Map();
     const callMarkers = new Map();
     let map;
@@ -857,9 +855,13 @@
     let showUnits = true;
     let showCalls = true;
     let firstData = true;
+    let hasLiveView = false;
+    let pickerOpen = false;
+    const DEPARTMENT_IDS = ["cbsa", "opp", "fire", "dot"];
     let pollTimer;
     let lastUnits = [];
     let lastCalls = [];
+    const errors = { auth: "", map: "", feed: "", health: "" };
 
     function setLiveState(state, label) {
       byId("liveDot").className = `live-dot ${state}`;
@@ -868,18 +870,104 @@
     function escapeHtml(value) {
       return String(value ?? "").replace(/[&<>"']/g, (char) => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;", "'":"&#39;"}[char]));
     }
-    function showError(message) {
-      if (!message) return;
-      banner.textContent = message;
-      banner.style.display = "block";
+    function showToast(message, type = "error") {
+      const stack = byId("toastStack");
+      const toast = document.createElement("div");
+      toast.className = `toast toast-${type}`;
+      toast.setAttribute("role", "status");
+      const text = document.createElement("span");
+      text.className = "toast-message";
+      text.textContent = message;
+      const close = document.createElement("button");
+      close.className = "toast-close";
+      close.type = "button";
+      close.setAttribute("aria-label", "Dismiss notification");
+      close.textContent = "×";
+      close.addEventListener("click", () => toast.classList.add("leaving"));
+      toast.append(text, close);
+      toast.addEventListener("animationend", (event) => {
+        if (event.animationName === "toast-progress") toast.classList.add("leaving");
+        else if (event.animationName === "toast-out") toast.remove();
+      });
+      stack.append(toast);
+      if (stack.children.length > TOAST_LIMIT) stack.firstElementChild?.remove();
+    }
+    function showError(message, source) {
+      const previous = errors[source];
+      errors[source] = message || "";
+      if (message && message !== previous) showToast(message, source === "auth" ? "warning" : "error");
     }
     function showGate(message) {
       app.hidden = true;
       gate.style.display = "block";
+      document.body.classList.add("gate-view");
+      byId("topbar").hidden = true;
       byId("logoutButton").hidden = true;
       byId("userChip").hidden = true;
+      byId("switchDepartment").hidden = true;
+      setGateView("signin");
       setLiveState("offline", "Access required");
-      showError(message);
+      showError(message === SIGN_IN_PROMPT ? "" : message, "auth");
+    }
+    function setGateView(view) {
+      pickerOpen = view === "picker";
+      byId("signInPanel").hidden = view !== "signin";
+      byId("departmentPicker").hidden = view !== "picker";
+      if (pickerOpen) clearTimeout(pollTimer);
+    }
+    async function showDepartmentPicker(message = "") {
+      app.hidden = true;
+      gate.style.display = "block";
+      document.body.classList.add("gate-view");
+      byId("topbar").hidden = true;
+      byId("logoutButton").hidden = true;
+      byId("userChip").hidden = true;
+      byId("switchDepartment").hidden = true;
+      byId("pickerBack").hidden = !hasLiveView;
+      setGateView("picker");
+      setLiveState("offline", "Choose department");
+      showError(message, "auth");
+      let departments = [];
+      let loaded = false;
+      try {
+        const response = await fetch("/api/cad/departments", { credentials: "same-origin", cache: "no-store" });
+        const data = await response.json();
+        if (response.status === 401) return showGate(data.error || "Sign in with Discord to access the CAD.");
+        if (!response.ok) throw new Error(data.error || "Departments could not be loaded.");
+        departments = data.departments || [];
+        loaded = true;
+      } catch (error) {
+        showError(error.message || "Departments could not be loaded.", "auth");
+      }
+      DEPARTMENT_IDS.forEach((id) => { byId(`choose-${id}`).hidden = !departments.includes(id); });
+      byId("pickerEmpty").hidden = !loaded || departments.length > 0;
+    }
+    async function chooseDepartment(department) {
+      const buttons = DEPARTMENT_IDS.map((id) => byId(`choose-${id}`));
+      buttons.forEach((button) => { button.disabled = true; });
+      try {
+        const response = await fetch("/api/cad/department", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ department }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          showError(data.error || "The department could not be selected.", "auth");
+          return;
+        }
+        firstData = true;
+        selected = null;
+        showEmptyDetail();
+        pickerOpen = false;
+        await poll();
+      } catch (error) {
+        showError("The department could not be selected. Check your connection and try again.", "auth");
+      } finally {
+        buttons.forEach((button) => { button.disabled = false; });
+      }
     }
     function startMap() {
       if (map) return;
@@ -1024,39 +1112,63 @@
         const health = await response.json();
         if (!response.ok || health.announcer_api !== "ok") {
           setLiveState("offline", "Announcer API outage");
-          showError("The CAD service is running, but the announcer/API service is unreachable. Live units and calls may be delayed.");
+          showError("The CAD service is running, but the announcer/API service is unreachable. Live units and calls may be delayed.", "health");
         } else {
-          banner.style.display = "none";
+          showError("", "health");
         }
       } catch (_) {
         setLiveState("offline", "CAD service outage");
-        showError("The CAD website is unreachable. Reopen this page after the CAD service returns.");
+        showError("The CAD website is unreachable. Reopen this page after the CAD service returns.", "health");
       }
     }
     async function poll() {
+      if (pickerOpen) return;
+      let retry = true;
       try {
         const response = await fetch("/api/cad/live", { credentials: "same-origin", cache: "no-store" });
-        if (response.status === 401 || response.status === 403) {
+        if (pickerOpen) {
+          retry = false;
+          return;
+        }
+        if (response.status === 401) {
           const error = await response.json();
-          showGate(error.error || "Your CAD access is no longer active.");
+          showGate(errors.auth || error.error || "Your CAD access is no longer active.");
+          retry = false;
+          return;
+        }
+        if (response.status === 403 || response.status === 409) {
+          const error = await response.json();
+          await showDepartmentPicker(response.status === 403 ? error.error || "Your CAD access to this department is no longer active." : "");
+          retry = false;
           return;
         }
         if (!response.ok) throw new Error((await response.json()).error || "Live feed unavailable");
         const data = await response.json();
+        hasLiveView = true;
         gate.style.display = "none";
+        document.body.classList.remove("gate-view");
         app.hidden = false;
-        banner.style.display = "none";
+        byId("topbar").hidden = false;
+        showError("", "auth");
+        showError("", "feed");
         byId("logoutButton").hidden = false;
+        byId("switchDepartment").hidden = false;
         byId("userChip").hidden = false;
         byId("discordName").textContent = data.user.name;
         if (data.user.avatar) byId("discordAvatar").src = data.user.avatar;
+        byId("discordAvatar").hidden = !data.user.avatar;
         setLiveState("", "Live · ER:LC");
-        renderData(data);
+        if (window.L) {
+          startMap();
+          renderData(data);
+        } else {
+          showError("Map library could not load. Check the browser network connection and reload.", "map");
+        }
       } catch (error) {
         setLiveState("stale", "Feed delayed");
-        showError(error.message || "The ER:LC live feed could not be reached.");
+        showError(error.message || "The ER:LC live feed could not be reached.", "feed");
       } finally {
-        if (!app.hidden) pollTimer = setTimeout(poll, 1000);
+        if (retry) pollTimer = setTimeout(poll, 1000);
       }
     }
     byId("unitsToggle").addEventListener("click", () => {
@@ -1076,8 +1188,60 @@
       else if (points.length === 1) map.setView(points[0], 0);
     });
     byId("logoutButton").addEventListener("click", () => window.location.assign("/auth/logout"));
+    byId("switchDepartment").addEventListener("click", () => showDepartmentPicker());
+    byId("pickerBack").addEventListener("click", () => {
+      pickerOpen = false;
+      poll();
+    });
+    DEPARTMENT_IDS.forEach((id) => byId(`choose-${id}`).addEventListener("click", () => chooseDepartment(id)));
     byId("refreshRate").textContent = "1";
+    const heroTrack = byId("heroTrack");
+    let heroImages = [];
+    let heroIndex = 0;
+    function buildHeroSlides() {
+      heroTrack.replaceChildren();
+      // A copy of the first photo is appended so the last-to-first step is also a slide.
+      const sources = heroImages.length > 1 ? [...heroImages, heroImages[0]] : heroImages;
+      for (const src of sources) {
+        const slide = document.createElement("div");
+        slide.className = "hero-slide";
+        slide.style.backgroundImage = `url("${src}")`;
+        heroTrack.appendChild(slide);
+      }
+    }
+    function setHeroOffset(index, animate) {
+      heroTrack.style.transition = animate ? "" : "none";
+      heroTrack.style.transform = `translateX(${-index * 100}%)`;
+    }
+    function slideHero() {
+      heroIndex += 1;
+      setHeroOffset(heroIndex, true);
+      if (heroIndex === heroImages.length) {
+        heroTrack.addEventListener("transitionend", (event) => {
+          if (event.target !== heroTrack) return;
+          heroIndex = 0;
+          setHeroOffset(0, false);
+        }, { once: true });
+      }
+    }
+    async function loadHeroPhotos() {
+      try {
+        const response = await fetch("/api/cad/backgrounds", { cache: "no-store" });
+        const data = response.ok ? await response.json() : {};
+        heroImages = Array.isArray(data.images) ? data.images : [];
+      } catch (error) {
+        heroImages = [];
+      }
+      if (!heroImages.length) return;
+      buildHeroSlides();
+      setHeroOffset(0, false);
+      if (heroImages.length > 1) setInterval(slideHero, 5000);
+    }
+
+    const errorMessage = new URLSearchParams(window.location.search).get("error");
+    showGate(errorMessage);
     checkHealth();
+    loadHeroPhotos();
     setInterval(checkHealth, 15000);
     fetch("/api/cad/config", { credentials: "same-origin" })
       .then((response) => response.ok ? response.json() : null)
@@ -1086,10 +1250,6 @@
         const footer = byId("discordFooter");
         footer.innerHTML = ` · <a href="${escapeHtml(config.discord_invite_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--muted)">Discord server ↗</a>`;
       }).catch(() => {});
-    const errorMessage = new URLSearchParams(window.location.search).get("error");
-    if (errorMessage) showError(errorMessage);
-    if (window.L) startMap();
-    else showError("Map library could not load. Check the browser network connection and reload.");
     poll();
   </script>
 </body>

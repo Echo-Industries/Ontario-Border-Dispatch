@@ -111,6 +111,14 @@ EMERGENCY_TEAMS = ["police", "sheriff", "fire", "rescue", "transportation", "dot
 ON_SCENE_RADIUS = 100
 # Gives the ER:LC webhook time to deliver a call before polling posts it, avoiding duplicates.
 CALL_POLL_GRACE_SECONDS = 20
+# How long a completed call stays tracked while its Discord messages are refreshed before it is dropped.
+CALL_COMPLETED_RETENTION_SECONDS = 600
+# RTO enforcement: a member just entering RTO gets time to appear in ER:LC and Melonly before any
+# strike counts. Strikes must be spaced apart (the join event and the 60s loop can both fail on
+# the same stale snapshot) and expire, so an old miss never combines with a new one to kick someone.
+RTO_JOIN_GRACE_SECONDS = 60
+RTO_STRIKE_SPACING_SECONDS = 30
+RTO_STRIKE_WINDOW_SECONDS = 150
 ERLC_OUTAGE_ALERT_SECONDS = 5 * 60
 CALL_HISTORY_LIMIT = 1000
 DEPARTMENT_LABELS = {
@@ -909,6 +917,8 @@ class MainBot(commands.Bot):
         self.warning_lock = asyncio.Lock()
         self.syncing = set()
         self.rto_strikes = {}
+        self.rto_last_strike = {}
+        self.rto_entered_at = {}
         self.seen_call_numbers = set()
         self.call_first_seen = {}
         self.erlc_down_since = None
@@ -1139,7 +1149,11 @@ class MainBot(commands.Bot):
         now = time.time()
         for tracking_id, tracked in list(self.tracked_calls.items()):
             if tracked.get("completed"):
-                if await self.refresh_call_messages(tracking_id):
+                # A message that can't be refreshed (e.g. Discord outage or lost refs) must not pin the call forever.
+                overdue = now - tracked.get("completed_at", now) >= CALL_COMPLETED_RETENTION_SECONDS
+                if await self.refresh_call_messages(tracking_id) or overdue:
+                    if overdue:
+                        logger.warning("Dropping completed call whose messages could not be refreshed: tracking_id=%s", tracking_id)
                     self.tracked_calls.pop(tracking_id, None)
                     self.registered_call_views.discard(tracking_id)
                     save_dispatch_calls(self.tracked_calls)
@@ -1227,7 +1241,18 @@ class MainBot(commands.Bot):
             name, _, user_id = str(player.get("Player", "")).partition(":")
             if user_id.strip():
                 names_by_id[user_id.strip()] = name.strip()
-        tracked_numbers = {str(t["call_number"]) for t in self.tracked_calls.values() if t.get("call_number")}
+        tracked_numbers = {
+            str(t["call_number"])
+            for t in self.tracked_calls.values()
+            if t.get("call_number") and not t.get("completed")
+        }
+        live_numbers = {
+            str(call["CallNumber"])
+            for call in live_calls
+            if isinstance(call, dict) and call.get("CallNumber") is not None
+        }
+        # ER:LC numbers can be reused once a call ends; forget numbers that are no longer live.
+        self.seen_call_numbers &= live_numbers
         pending = [t for t in self.tracked_calls.values() if not t.get("call_number") and not t.get("completed")]
         for call in live_calls:
             if not isinstance(call, dict) or call.get("CallNumber") is None:
@@ -1320,13 +1345,24 @@ class MainBot(commands.Bot):
                 reason,
             )
             return
-        # Require two consecutive failed checks so one stale API snapshot cannot eject a valid unit.
+        now = time.monotonic()
+        if now - self.rto_entered_at.get(member.id, now) < RTO_JOIN_GRACE_SECONDS:
+            logger.info("RTO check failed during join grace period, not counting: member=%s reason=%r", member.id, reason)
+            return
+        last_strike = self.rto_last_strike.get(member.id)
+        if last_strike is not None and now - last_strike >= RTO_STRIKE_WINDOW_SECONDS:
+            self.rto_strikes.pop(member.id, None)
+        elif last_strike is not None and now - last_strike < RTO_STRIKE_SPACING_SECONDS:
+            logger.info("RTO check failed too soon after the last strike, not counting: member=%s reason=%r", member.id, reason)
+            return
+        # Require two failed checks, spaced apart, so one stale API snapshot cannot eject a valid unit.
         strikes = self.rto_strikes.get(member.id, 0) + 1
         self.rto_strikes[member.id] = strikes
+        self.rto_last_strike[member.id] = now
         if strikes < 2:
             logger.warning("RTO check failed (strike %d), will re-check: member=%s reason=%r", strikes, member.id, reason)
             return
-        self.rto_strikes.pop(member.id, None)
+        self._reset_rto_strikes(member.id)
         origin_channel = member.voice.channel
         logger.warning(
             "Moving member from RTO to waiting room: member=%s name=%r from_channel=%s to_channel=%s reason=%r",
@@ -1354,6 +1390,7 @@ class MainBot(commands.Bot):
         if member.id in self.syncing:  # join event + 60s loop can overlap
             logger.debug("Skipping overlapping RTO sync: member=%s", member.id)
             return
+        self.rto_entered_at.setdefault(member.id, time.monotonic())
         self.syncing.add(member.id)
         try:
             logger.info(
@@ -1461,12 +1498,21 @@ class MainBot(commands.Bot):
                 member, waiting_room, "Dropped callsign",
                 "Attention unit: Please set your in-game callsign before entering RTO.")
         else:
-            self.rto_strikes.pop(member.id, None)
+            self._reset_rto_strikes(member.id)
             await self.set_callsign_nickname(member, callsign)
+
+    def _reset_rto_strikes(self, member_id):
+        self.rto_strikes.pop(member_id, None)
+        self.rto_last_strike.pop(member_id, None)
+
+    def _forget_rto_member(self, member_id):
+        self._reset_rto_strikes(member_id)
+        self.rto_entered_at.pop(member_id, None)
 
     @tasks.loop(seconds=60)
     async def auto_sync_loop(self):
         try:
+            active_member_ids = set()
             for guild in self.guilds:
                 waiting_room = guild.get_channel(WAITING_ROOM_ID)
                 if not waiting_room:
@@ -1476,6 +1522,7 @@ class MainBot(commands.Bot):
                         continue
                     for member in list(vc.members):
                         if not member.bot:
+                            active_member_ids.add(member.id)
                             logger.debug(
                                 "Periodic RTO scan member: guild=%s member=%s channel=%s",
                                 guild.id,
@@ -1483,6 +1530,8 @@ class MainBot(commands.Bot):
                                 vc.id,
                             )
                             await self.sync_member_rto(member, waiting_room)
+            for member_id in set(self.rto_entered_at) - active_member_ids:
+                self._forget_rto_member(member_id)
         except Exception:
             logger.exception("Periodic RTO verification loop failed")
 
@@ -2068,6 +2117,10 @@ async def on_voice_state_update(member, before, after):
     # Only react to actual channel changes (not mute/deafen toggles)
     if before.channel == after.channel:
         return
+    was_in_rto = bool(before.channel and "RTO" in before.channel.name.upper())
+    is_in_rto = bool(after.channel and "RTO" in after.channel.name.upper())
+    if was_in_rto and not is_in_rto:
+        main_bot._forget_rto_member(member.id)
     if after.channel and after.channel.id != WAITING_ROOM_ID and "RTO" in after.channel.name.upper():
         waiting_room = member.guild.get_channel(WAITING_ROOM_ID)
         if waiting_room:
@@ -2427,8 +2480,12 @@ async def handle_911_event(payload: dict, event_ref=None):
     priority = classify_call_priority(payload, call_details)
     call_number = payload.get("CallNumber")
     call_number = str(call_number) if call_number is not None else None
-    if call_number and any(str(t.get("call_number")) == call_number for t in main_bot.tracked_calls.values()):
-        logger.info("Duplicate call ignored: event_ref=%s call_number=%s", event_ref, call_number)
+    # Only active calls block a CallNumber; a completed call must not swallow a later call that reuses the number.
+    if call_number and any(
+        str(t.get("call_number")) == call_number and not t.get("completed")
+        for t in main_bot.tracked_calls.values()
+    ):
+        logger.warning("Duplicate active call ignored: event_ref=%s call_number=%s", event_ref, call_number)
         return
     department_value = payload.get("Department") or payload.get("Team") or "police"
     department_values = department_value if isinstance(department_value, (list, tuple, set)) else [department_value]
@@ -2494,7 +2551,8 @@ async def handle_911_event(payload: dict, event_ref=None):
     }
     main_bot.tracked_calls[tracking_id] = tracked
     main_bot.registered_call_views.add(tracking_id)
-
+    if call_number:
+        main_bot.seen_call_numbers.add(call_number)
     # Audio first (unchanged behaviour), then the embeds; each isolated so one failure can't block the other.
     pre_text = "There is an incoming call, please silence the RTO."
     call_text = f"Caller: {call_caller}. Description: {call_details}. Location: {call_location}."

@@ -6,7 +6,7 @@ Application logs include dispatch routing, webhook events, voice playback, RTO v
 
 ## Department CAD
 
-Open `/cad` and choose a department. The portal requires:
+Open `/cad` and sign in with Discord. The portal then lists only the departments your Discord account is authorized for, and you choose which one to view. The portal requires:
 
 - A Discord OAuth application with `/auth/discord/callback` configured as its redirect URI.
 - `CAD_GUILD_ID` set to the Ontario Border Dispatch Discord guild ID.
@@ -15,11 +15,11 @@ Open `/cad` and choose a department. The portal requires:
 - `CAD_POLICE_ROLE_ID`, `CAD_FIRE_ROLE_ID`, and `CAD_DOT_ROLE_ID` set to the matching Discord role IDs.
 - `ERLC_SERVER_KEY` and at least one linked Roblox account through `/link`.
 
-Run the API bot normally and run the separate CAD website with `python cad_server.py` on a second Railway service or process. Set `CAD_API_URL` to the API website, `CAD_REDIRECT_URI` to `https://cad-domain.example/auth/discord/callback`, and keep `CAD_API_KEY` identical on both services.
+Run the API bot normally and run the separate CAD website with `python cad_server.py` on a second Railway service or process. Set `CAD_API_URL` to the API website, `DISCORD_REDIRECT_URI` to `https://cad-domain.example/auth/discord/callback`, and keep `CAD_API_KEY` identical on both services. The callback must use the same public host as the CAD page so the browser can return the sign-in cookies.
 
 Copy `.env.example` to `.env` for local development. Set `CAD_API_URL=http://127.0.0.1:8080`, `CAD_PORT=8081`, and `CAD_COOKIE_SECURE=false` for local HTTP. Production HTTPS should keep the cookie secure setting enabled.
 
-The live feed uses a department-role check, an ER:LC link check, and a current-team check. The API returns only units and calls belonging to that user's department.
+Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. The live feed re-runs these checks on every refresh, so a removed role ends access on the next refresh. The API returns only units and calls belonging to the selected department.
 
 ## CAD Discord OAuth setup
 
@@ -61,3 +61,7 @@ Upload these files to the CAD service root:
 - `Ontario Border Department of Transportation.png`
 
 The matching variables `CAD_DISPATCH_LOGO`, `CAD_CBSA_LOGO`, `CAD_OPP_LOGO`, `CAD_FIRE_LOGO`, and `CAD_DOT_LOGO` can change the filenames. Until a department image is uploaded, that department route uses the dispatch logo fallback.
+
+## CAD background photos
+
+The CAD sign-in page rotates through photos from `assets/cad/backgrounds/`. Add `.jpg`, `.jpeg`, `.png`, `.webp`, or `.gif` files to that folder. Photos are listed alphabetically, change every 5 seconds, and are shown with a 50% blur. With no photos, the sign-in page keeps the plain dark background.
