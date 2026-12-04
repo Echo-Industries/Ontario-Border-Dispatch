@@ -419,6 +419,11 @@ def parse_player_name(p: dict) -> str:
     return str(p.get("Player", "")).split(":", 1)[0].strip()
 
 
+def parse_player_id(p: dict) -> str:
+    _, _, user_id = str(p.get("Player", "")).partition(":")
+    return user_id.strip()
+
+
 def normalize_player_name(name) -> str:
     return str(name or "").strip().casefold()
 
@@ -458,7 +463,8 @@ async def fetch_erlc_players():
         players = data.get("Players") or []
         if not players:
             logger.warning("ERLC player list is empty: response_keys=%s", sorted(data.keys()))
-        _erlc_cache.update(ts=time.monotonic(), players=players)
+        else:
+            _erlc_cache.update(ts=time.monotonic(), players=players)
         logger.info("ERLC player lookup succeeded: %d players", len(players))
         return players
 
@@ -467,6 +473,7 @@ async def fetch_erlc_players():
 MELONLY_TTL_FOUND = 600
 MELONLY_TTL_MISSING = 60
 _melonly_cache = {}  # discord_id -> (timestamp, username | None)
+_melonly_profile_cache = {}  # discord_id -> (timestamp, profile | None)
 _melonly_snapshot = {"ts": 0.0, "map": {}}
 _melonly_lock = asyncio.Lock()
 _melonly_debug_printed = False
@@ -596,10 +603,17 @@ async def fetch_melonly_username(discord_id: int):
         return username
 
 
-async def fetch_melonly_profile(discord_id: int):
+async def fetch_melonly_profile(discord_id: int, use_cache: bool = False):
     """Fetches the Roblox account Melonly has verified for this Discord user."""
     if not MELONLY_API_KEY:
         return None
+    key = str(discord_id)
+    if use_cache:
+        cached = _melonly_profile_cache.get(key)
+        if cached:
+            ttl = MELONLY_TTL_FOUND if cached[1] else MELONLY_TTL_MISSING
+            if time.monotonic() - cached[0] < ttl:
+                return cached[1]
 
     url = f"{MELONLY_VERIFICATION_API_URL}/discord/{discord_id}/roblox"
     headers = {"Authorization": f"Bearer {MELONLY_API_KEY}"}
@@ -607,6 +621,7 @@ async def fetch_melonly_profile(discord_id: int):
         async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
             async with session.get(url, headers=headers) as response:
                 if response.status == 404:
+                    _melonly_profile_cache[key] = (time.monotonic(), None)
                     return None
                 if response.status != 200:
                     print(f"[MELONLY] Verified Roblox lookup returned HTTP {response.status}.")
@@ -619,17 +634,29 @@ async def fetch_melonly_profile(discord_id: int):
     data = _unwrap(payload)
     if not isinstance(data, dict):
         return None
-    username = _str(data.get("name") or data.get("preferredUsername"))
     roblox_id = str(data.get("robloxId") or "").strip()
+    username = _str(data.get("preferredUsername") or data.get("preferred_username") or data.get("username"))
+    if not username and roblox_id.isdigit():
+        try:
+            roblox_profile = await fetch_roblox_profile(roblox_id)
+            if roblox_profile and roblox_profile.get("username"):
+                username = roblox_profile["username"]
+        except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError):
+            pass
+    if not username:
+        username = _str(data.get("name"))
     if not username or not roblox_id.isdigit():
+        _melonly_profile_cache[key] = (time.monotonic(), None)
         return None
 
-    return {
+    profile = {
         "username": username,
         "roblox_id": roblox_id,
         "headshot_url": _safe_roblox_image_url(data.get("headShotImage")),
         "source": "melonly",
     }
+    _melonly_profile_cache[key] = (time.monotonic(), profile)
+    return profile
 
 
 # --- Combined Lookup ---
@@ -651,6 +678,42 @@ def _player_dict(p):
     }
 
 
+async def resolve_linked_player(discord_id, players):
+    """Finds the live ER:LC player matching a linked Discord user, healing stale/display-name links via Melonly ID."""
+    uid = str(discord_id)
+    linked = _links.get(uid)
+    if not linked:
+        return None
+    normalized_linked = normalize_player_name(linked)
+    for player in players:
+        if normalize_player_name(parse_player_name(player)) == normalized_linked:
+            return player
+        if linked.strip().isdigit() and parse_player_id(player) == linked.strip():
+            return player
+
+    if uid.isdigit():
+        profile = await fetch_melonly_profile(int(uid), use_cache=True)
+        if profile:
+            roblox_id = profile.get("roblox_id", "")
+            canonical_name = profile.get("username", "")
+            for player in players:
+                if (roblox_id and parse_player_id(player) == roblox_id) or (
+                    canonical_name and normalize_player_name(parse_player_name(player)) == normalize_player_name(canonical_name)
+                ):
+                    resolved_name = parse_player_name(player)
+                    if resolved_name and normalize_player_name(resolved_name) != normalized_linked:
+                        _links[uid] = resolved_name
+                        save_links()
+                        logger.info(
+                            "Updated linked username from Melonly Roblox ID: discord_id=%s previous=%r resolved=%r",
+                            uid,
+                            linked,
+                            resolved_name,
+                        )
+                    return player
+    return None
+
+
 async def fetch_user_game_data(member: discord.Member):
     """Returns (data, status). status: success | not_in_game | erlc_error"""
     players = await fetch_erlc_players()
@@ -661,15 +724,15 @@ async def fetch_user_game_data(member: discord.Member):
     # 1. Verified /link (authoritative)
     linked = _links.get(str(member.id))
     if linked:
-        for p in players:
-            if normalize_player_name(parse_player_name(p)) == normalize_player_name(linked):
-                logger.info(
-                    "RTO identity match: member=%s linked_player=%r team=%r",
-                    member.id,
-                    parse_player_name(p),
-                    p.get("Team"),
-                )
-                return _player_dict(p), "success"
+        player = await resolve_linked_player(member.id, players)
+        if player is not None:
+            logger.info(
+                "RTO identity match: member=%s linked_player=%r team=%r",
+                member.id,
+                parse_player_name(player),
+                player.get("Team"),
+            )
+            return _player_dict(player), "success"
         logger.warning(
             "RTO linked player not found: member=%s linked_player=%r live_players=%d",
             member.id,
@@ -2241,22 +2304,21 @@ async def handle_enroute_click(interaction: discord.Interaction, tracking_id: st
 
     await interaction.response.defer(ephemeral=True)
     players = await fetch_erlc_players()
-    if players is None:
+    if not players:
         await interaction.followup.send(
             "ER:LC is unavailable right now, so I couldn't verify your team and callsign.",
             ephemeral=True,
         )
         return
 
-    player = next(
-        (
-            candidate
-            for candidate in players
-            if normalize_player_name(parse_player_name(candidate)) == normalize_player_name(linked_username)
-        ),
-        None,
-    )
+    player = await resolve_linked_player(discord_id, players)
     if player is None:
+        logger.warning(
+            "Enroute linked player not found: discord_id=%s linked_username=%r live_players=%d",
+            discord_id,
+            linked_username,
+            len(players),
+        )
         await interaction.followup.send(
             "I couldn't find your linked account in the ER:LC server.",
             ephemeral=True,
@@ -2403,7 +2465,7 @@ class EnrouteButton(discord.ui.Button):
     def __init__(self, tracking_id):
         super().__init__(
             label="Enroute",
-            style=discord.ButtonStyle.primary,
+            style=discord.ButtonStyle.success,
             custom_id=f"obd:enroute:{tracking_id}",
         )
         self.tracking_id = tracking_id

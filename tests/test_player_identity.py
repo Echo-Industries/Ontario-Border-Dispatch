@@ -29,6 +29,24 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
 
     def test_player_name_parser_strips_whitespace_before_callsign(self):
         self.assertEqual(bot.parse_player_name({"Player": " LinkedUser :Unit-12"}), "LinkedUser")
+        self.assertEqual(bot.parse_player_id({"Player": " LinkedUser :987654321"}), "987654321")
+
+    async def test_display_name_link_resolves_by_melonly_roblox_id_and_heals_link(self):
+        member = SimpleNamespace(id=123, name="DiscordUser", display_name="DiscordUser", global_name=None)
+        players = [{"Player": "ActualUsername:987654321", "Team": "Police", "Callsign": "Unit-12"}]
+        melonly_profile = {"username": "ActualUsername", "roblox_id": "987654321", "source": "melonly"}
+
+        with patch.dict(bot._links, {"123": "Officer DisplayName"}), patch(
+            "bot.fetch_erlc_players", new=AsyncMock(return_value=players)
+        ), patch(
+            "bot.fetch_melonly_profile", new=AsyncMock(return_value=melonly_profile)
+        ), patch("bot.save_links", return_value=True) as save_links_mock:
+            player, status = await bot.fetch_user_game_data(member)
+            self.assertEqual(bot._links.get("123"), "ActualUsername")
+
+        self.assertEqual(status, "success")
+        self.assertEqual(player["username"], "ActualUsername")
+        save_links_mock.assert_called_once()
 
     def test_department_role_mapping_covers_all_cad_departments(self):
         self.assertEqual(bot.cad_department_for_player_team("Police"), "cbsa")
