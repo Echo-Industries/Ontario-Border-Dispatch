@@ -640,6 +640,7 @@
     }
     .discord-button:hover { background: #3a3a3e; }
     .discord-button:active { transform: scale(.99); }
+    .discord-button img { width: 24px; height: 24px; object-fit: contain; flex: none; }
     .picker-actions { display: flex; justify-content: center; gap: 18px; margin-top: 18px; }
     .text-link {
       padding: 0;
@@ -780,7 +781,7 @@
               <div id="signInPanel">
                 <h2>Log in</h2>
                 <p class="gate-login-copy">Sign in with your Discord account, then choose the department you want to view. Access is checked against your Discord role and linked in-game account.</p>
-                <a class="discord-button" href="/auth/discord">Sign in with Discord<span aria-hidden="true">↗</span></a>
+                <a class="discord-button" href="/auth/discord"><img src="/assets/cad/emojis/72024-discord.gif" alt="">Sign in with Discord<span aria-hidden="true">↗</span></a>
               </div>
               <div id="departmentPicker" hidden>
                 <h2>Choose department</h2>

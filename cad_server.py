@@ -111,6 +111,10 @@ async def cad_kp_logo(request):
     return web.FileResponse(KP_LOGO_PATH)
 
 
+async def cad_discord_logo(request):
+    return web.FileResponse(BASE_DIR / "assets" / "cad" / "emojis" / "72024-discord.gif")
+
+
 def background_names():
     if not BACKGROUND_DIR.is_dir():
         return []
@@ -368,6 +372,7 @@ def create_app():
     app.router.add_get("/api/cad/config", cad_config)
     app.router.add_get("/Ontario Border Dispatch Logo.jpg", cad_logo)
     app.router.add_get("/KryptonPeak Logo.png", cad_kp_logo)
+    app.router.add_get("/assets/cad/emojis/72024-discord.gif", cad_discord_logo)
     app.router.add_get("/assets/cad/{department}.png", cad_logo)
     app.router.add_get("/api/cad/backgrounds", cad_backgrounds)
     app.router.add_get("/assets/cad/backgrounds/{name}", cad_background_image)

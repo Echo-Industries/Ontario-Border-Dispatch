@@ -8,6 +8,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
 
 import cad_server
 
@@ -62,6 +63,15 @@ def json_request(body):
 
 
 class CadAuthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sign_in_discord_logo_is_served(self):
+        async with TestClient(TestServer(cad_server.create_app())) as client:
+            page = await client.get("/cad")
+            self.assertIn('src="/assets/cad/emojis/72024-discord.gif"', await page.text())
+            image = await client.get("/assets/cad/emojis/72024-discord.gif")
+            self.assertEqual(image.status, 200)
+            self.assertEqual(image.content_type, "image/gif")
+            self.assertTrue((await image.read()).startswith(b"GIF89a"))
+
     async def test_sign_in_stores_identity_without_a_department(self):
         settings = {
             "CLIENT_ID": "client",
