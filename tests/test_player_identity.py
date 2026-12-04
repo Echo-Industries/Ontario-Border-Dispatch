@@ -29,6 +29,13 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
     def test_player_name_parser_strips_whitespace_before_callsign(self):
         self.assertEqual(bot.parse_player_name({"Player": " LinkedUser :Unit-12"}), "LinkedUser")
 
+    def test_department_role_mapping_covers_all_cad_departments(self):
+        self.assertEqual(bot.cad_department_for_player_team("Police"), "cbsa")
+        self.assertEqual(bot.cad_department_for_player_team("Sheriff"), "opp")
+        self.assertEqual(bot.department_for_player_team("Police"), "police")
+        self.assertEqual(bot.department_for_player_team("Fire & Rescue"), "fire")
+        self.assertEqual(bot.department_for_player_team("Department of Transportation"), "dot")
+
 
 if __name__ == "__main__":
     unittest.main()

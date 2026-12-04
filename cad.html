@@ -1,0 +1,1096 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050608">
+  <title>Ontario Border Dispatch CAD</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #050608;
+      --ink: #c6cfd7;
+      --muted: #73808c;
+      --dim: #46505b;
+      --surface: #0a0c10;
+      --surface-raised: #10141a;
+      --surface-header: #0d1015;
+      --line: #1d242c;
+      --line-bright: #2b3642;
+      --accent: #4c7a96;
+      --accent-glow: rgba(76, 122, 150, 0.14);
+      --green: #3c7d65;
+      --green-deep: #10211b;
+      --red: #a63834;
+      --red-deep: #241010;
+      --amber: #9b7029;
+      --amber-deep: #21190c;
+      --blue: #44728e;
+      --card-radius: 16px;
+      --font-display: "Rajdhani", "Arial Narrow", sans-serif;
+      --font-body: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { background: var(--bg); }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--ink);
+      font-family: var(--font-body);
+      background:
+        radial-gradient(circle at 82% -10%, rgba(76, 122, 150, 0.08), transparent 34rem),
+        radial-gradient(circle at 12% 90%, rgba(45, 72, 92, 0.06), transparent 28rem),
+        linear-gradient(rgba(140, 165, 185, 0.018) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(140, 165, 185, 0.018) 1px, transparent 1px),
+        var(--bg);
+      background-size: auto, auto, 28px 28px, 28px 28px, auto;
+    }
+    body:before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 4px);
+      mask-image: linear-gradient(to bottom, black, transparent 92%);
+    }
+    body:after {
+      content: "OBD-CAD  /  LIVE OPERATIONS  /  SECURE DEPARTMENT VIEW";
+      position: fixed;
+      right: 16px;
+      bottom: 46px;
+      z-index: 900;
+      color: rgba(115, 128, 140, 0.22);
+      font: 600 8px var(--font-mono);
+      letter-spacing: .18em;
+      writing-mode: vertical-rl;
+      pointer-events: none;
+    }
+    button, a { font: inherit; }
+    button { color: inherit; }
+    .shell { min-height: 100vh; display: flex; flex-direction: column; background: transparent; }
+
+    /* Topbar */
+    .topbar {
+      position: relative;
+      height: 56px;
+      margin: 8px 10px 0;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      border: 1px solid var(--line-bright);
+      border-radius: var(--card-radius);
+      background: rgba(10, 12, 16, 0.96);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px rgba(255, 255, 255, 0.02);
+    }
+    .topbar:before {
+      content: "DISPATCH CONTROL";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      color: rgba(115, 128, 140, 0.28);
+      font: 600 9px var(--font-mono);
+      letter-spacing: .28em;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .brand {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    .brand:before {
+      content: "OBD";
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      left: 3px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(76, 122, 150, 0.55);
+      border-radius: 50%;
+      color: #a9bac7;
+      background: #0a0d11;
+      font: 700 8px var(--font-mono);
+      letter-spacing: .04em;
+      box-shadow: inset 0 0 0 2px #0a0d11, inset 0 0 0 3px rgba(76, 122, 150, 0.16);
+      z-index: 2;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border: 1px solid var(--line-bright);
+      border-radius: 8px;
+      object-fit: cover;
+      opacity: .16;
+    }
+    .brand-copy { line-height: 1.08; margin-left: 2px; }
+    .brand-name {
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .brand-sub {
+      margin-top: 2px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 8px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .top-actions, .live-state, .user-chip { display: flex; align-items: center; }
+    .top-actions {
+      height: 100%;
+      gap: 16px;
+      padding-left: 14px;
+      border-left: 1px solid var(--line);
+    }
+    .live-state {
+      gap: 8px;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      flex: 0 0 auto;
+      border-radius: 2px;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(60, 125, 101, 0.65);
+    }
+    .live-dot:not(.offline):not(.stale) { animation: cad-pulse 1.8s ease-in-out infinite; }
+    .live-dot.stale { background: var(--amber); box-shadow: none; }
+    .live-dot.offline { background: var(--red); box-shadow: none; }
+    .user-chip { gap: 9px; color: var(--muted); font-family: var(--font-mono); font-size: 11px; }
+    .user-chip img { width: 26px; height: 26px; border: 1px solid var(--line-bright); border-radius: 6px; object-fit: cover; }
+    .text-button {
+      padding: 5px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-raised);
+      color: var(--muted);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      transition: border-color .16s, color .16s, background .16s;
+    }
+    .text-button:hover { border-color: var(--accent); color: var(--ink); background: #141a22; }
+
+    /* Main Layout */
+    .main { position: relative; width: 100%; max-width: none; margin: 0 auto; padding: 10px; flex: 1; }
+    .page-heading {
+      position: relative;
+      height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0 0 10px;
+      padding: 0 10px;
+      animation: cad-slide-down .5s cubic-bezier(.2, .75, .2, 1) both;
+    }
+    .page-heading:before, .page-heading:after {
+      content: "";
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      opacity: .6;
+      pointer-events: none;
+    }
+    .page-heading:before { left: 0; top: 4px; border-left: 1px solid var(--accent); border-top: 1px solid var(--accent); }
+    .page-heading:after { right: 0; bottom: 4px; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+    .eyebrow {
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: .16em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 2px 0 0;
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: .04em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .subtitle { margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; letter-spacing: .06em; }
+    .stats {
+      position: relative;
+      display: flex;
+      height: 40px;
+      gap: 0;
+      border: 1px solid var(--line-bright);
+      border-radius: var(--card-radius);
+      background: var(--surface);
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .stats:before {
+      content: "SYSTEM / LIVE";
+      position: absolute;
+      right: 12px;
+      top: -16px;
+      color: rgba(115, 128, 140, 0.55);
+      font: 600 7px var(--font-mono);
+      letter-spacing: .16em;
+    }
+    .stat { min-width: 78px; height: 40px; padding: 5px 12px; border-left: 1px solid var(--line); }
+    .stat:first-child { border-left: 0; }
+    .stat strong { display: block; font-family: var(--font-mono); font-size: 16px; font-weight: 700; line-height: 1.05; color: var(--ink); }
+    .stat span { color: var(--muted); font-family: var(--font-mono); font-size: 8px; letter-spacing: .1em; text-transform: uppercase; }
+
+    /* Workspace Grid */
+    .workspace {
+      position: relative;
+      display: grid;
+      grid-template-columns: 230px minmax(360px, 1fr) 310px;
+      min-height: 540px;
+      height: calc(100vh - 144px);
+      border: 1px solid var(--line-bright);
+      border-radius: var(--card-radius);
+      background: var(--surface);
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), inset 0 1px rgba(255, 255, 255, 0.02);
+    }
+    .workspace:before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 700;
+      border: 1px solid rgba(76, 122, 150, 0.08);
+      border-radius: var(--card-radius);
+      pointer-events: none;
+    }
+
+    /* Incident Queue Rail */
+    .incident-rail {
+      position: relative;
+      display: flex;
+      min-height: 0;
+      flex-direction: column;
+      border-right: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .incident-rail:before, .detail:before {
+      content: "";
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      opacity: .22;
+      pointer-events: none;
+    }
+    .incident-rail:before { left: 8px; bottom: 8px; border-left: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+    .detail:before { right: 8px; bottom: 8px; border-right: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+    .rail-heading, .detail-heading, .map-toolbar {
+      position: relative;
+      min-height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-header);
+    }
+    .rail-heading:after, .detail-heading:after, .map-toolbar:after {
+      content: "";
+      position: absolute;
+      right: 9px;
+      top: 8px;
+      width: 14px;
+      height: 14px;
+      border-top: 1px solid rgba(76, 122, 150, 0.25);
+      border-right: 1px solid rgba(76, 122, 150, 0.25);
+      pointer-events: none;
+    }
+    .rail-heading strong, .detail-heading strong {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .rail-heading span, .detail-heading span { color: var(--muted); font-family: var(--font-mono); font-size: 8px; letter-spacing: .1em; text-transform: uppercase; }
+    .incident-list { overflow-y: auto; flex: 1; }
+    .incident-item {
+      position: relative;
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 4px 1fr;
+      gap: 9px;
+      width: 100%;
+      min-height: 70px;
+      padding: 9px 10px 9px 0;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
+      animation: cad-row-in .35s cubic-bezier(.2, .75, .2, 1) both;
+    }
+    .incident-item:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(76, 122, 150, 0.05), transparent);
+      transform: translateX(-110%);
+      transition: transform .35s;
+    }
+    .incident-item:hover:after { transform: translateX(110%); }
+    .incident-item:hover, .incident-item.active { background: var(--surface-raised); }
+    .incident-item.active { box-shadow: inset 3px 0 var(--accent), inset 0 0 20px rgba(76, 122, 150, 0.06); }
+    .incident-priority { width: 4px; height: 100%; background: var(--dim); }
+    .incident-item.priority-high { background: linear-gradient(90deg, rgba(166, 56, 52, 0.08), transparent 72%); }
+    .incident-item.priority-high .incident-priority { background: var(--red); }
+    .incident-item.priority-medium { background: linear-gradient(90deg, rgba(155, 112, 41, 0.06), transparent 72%); }
+    .incident-item.priority-medium .incident-priority { background: var(--amber); }
+    .incident-item.priority-low .incident-priority { background: var(--green); }
+    .incident-main { min-width: 0; }
+    .incident-meta { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--font-mono); font-size: 8px; }
+    .incident-location { overflow: hidden; margin-top: 6px; color: var(--ink); font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .incident-details { overflow: hidden; margin-top: 3px; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Map Column */
+    .map-column { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--line); background: #080a0d; }
+    .map-label, .map-controls, .legend, .legend-item { display: flex; align-items: center; }
+    .map-label { gap: 9px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
+    .map-label strong { color: var(--ink); font-weight: 600; }
+    .map-controls { gap: 5px; }
+    .tool-button {
+      width: 28px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--line-bright);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--muted);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+    }
+    .tool-button:hover { border-color: var(--accent); color: var(--ink); }
+    .tool-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); color: #9ab8cc; }
+    #map {
+      position: relative;
+      min-height: 0;
+      flex: 1;
+      background-color: #090c10;
+      background-image:
+        linear-gradient(rgba(76, 122, 150, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(76, 122, 150, 0.055) 1px, transparent 1px),
+        linear-gradient(rgba(76, 122, 150, 0.02) 1px, transparent 1px);
+      background-size: 48px 48px, 48px 48px, 12px 12px;
+      filter: saturate(.58) contrast(1.1) brightness(.84);
+    }
+    #map:before {
+      content: "";
+      position: absolute;
+      z-index: 401;
+      left: 0;
+      right: 0;
+      height: 100px;
+      top: -100px;
+      pointer-events: none;
+      background: linear-gradient(180deg, transparent, rgba(76, 122, 150, 0.05), transparent);
+      animation: tactical-scan 7s linear infinite;
+    }
+    #map:after {
+      content: "ER:LC WORLD GRID  /  LIVE VECTOR  /  XZ COORDINATES";
+      position: absolute;
+      z-index: 400;
+      right: 10px;
+      bottom: 10px;
+      padding: 4px 8px;
+      border: 1px solid var(--line-bright);
+      border-radius: 6px;
+      background: rgba(10, 12, 16, 0.9);
+      color: var(--muted);
+      font: 600 8px var(--font-mono);
+      letter-spacing: .12em;
+      pointer-events: none;
+    }
+    .leaflet-container { background: transparent; font-family: var(--font-body); }
+    .leaflet-control-zoom a { border-color: var(--line-bright) !important; background: var(--surface-raised) !important; color: var(--ink) !important; }
+    .leaflet-control-attribution { display: none; }
+    .unit-icon, .call-icon { border: 0; background: transparent; }
+    .unit-marker {
+      position: relative;
+      display: grid;
+      min-width: 38px;
+      height: 28px;
+      padding: 0 7px;
+      place-items: center;
+      border: 1px solid #4c7a96;
+      border-radius: 6px;
+      background: #111c24;
+      box-shadow: 0 0 0 2px #07090c, 0 0 14px rgba(76, 122, 150, 0.35);
+      color: #c2d4e0;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .unit-marker.selected {
+      outline: 2px solid #6b9cb8;
+      outline-offset: 2px;
+      box-shadow: 0 0 0 2px #07090c, 0 0 22px rgba(76, 122, 150, 0.55);
+    }
+    .call-marker {
+      position: relative;
+      display: grid;
+      width: 28px;
+      height: 28px;
+      place-items: center;
+      border: 1px solid #a63834;
+      border-radius: 6px;
+      background: #2b1111;
+      box-shadow: 0 0 14px rgba(166, 56, 52, 0.45);
+      color: #d99b98;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 700;
+      transform: rotate(45deg);
+    }
+    .call-marker span { transform: rotate(-45deg); }
+    .unit-marker:before, .call-marker:before {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border: 1px solid currentColor;
+      border-radius: 8px;
+      opacity: .12;
+      animation: tactical-ring 2.4s ease-out infinite;
+      pointer-events: none;
+    }
+    .legend {
+      min-height: 30px;
+      gap: 16px;
+      padding: 0 12px;
+      border-top: 1px solid var(--line);
+      background: var(--surface-header);
+    }
+    .legend-item { gap: 7px; color: var(--muted); font-family: var(--font-mono); font-size: 8px; text-transform: uppercase; letter-spacing: .06em; }
+    .legend-dot { width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+    .legend-dot.calls { background: var(--red); }
+    .legend-note { margin-left: auto; color: var(--dim); font-family: var(--font-mono); font-size: 8px; }
+
+    /* Detail Rail */
+    .detail { position: relative; display: flex; min-width: 0; min-height: 0; flex-direction: column; background: var(--surface); }
+    .detail-content { overflow-y: auto; padding: 12px; flex: 1; }
+    .empty-state {
+      display: grid;
+      min-height: 280px;
+      align-content: center;
+      justify-items: center;
+      color: var(--muted);
+      text-align: center;
+      animation: cad-fade-in .5s ease both;
+    }
+    .empty-glyph {
+      display: grid;
+      width: 44px;
+      height: 44px;
+      margin-bottom: 14px;
+      place-items: center;
+      border: 1px solid var(--line-bright);
+      border-radius: 10px;
+      color: var(--accent);
+      font-family: var(--font-display);
+      font-size: 24px;
+    }
+    .empty-state strong { color: var(--ink); font-family: var(--font-display); font-size: 16px; letter-spacing: .08em; text-transform: uppercase; }
+    .empty-state p { max-width: 210px; margin: 6px 0 0; font-family: var(--font-mono); font-size: 10px; line-height: 1.6; }
+    .profile-row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 11px;
+      border: 1px solid var(--line-bright);
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--surface-raised), var(--surface));
+    }
+    .profile-row:before {
+      content: "AUTHORIZED PERSONNEL";
+      position: absolute;
+      right: 10px;
+      top: 7px;
+      color: rgba(115, 128, 140, 0.42);
+      font: 600 7px var(--font-mono);
+      letter-spacing: .12em;
+    }
+    .headshot {
+      width: 54px;
+      height: 54px;
+      flex: 0 0 auto;
+      border: 1px solid var(--line-bright);
+      border-radius: 8px;
+      background: var(--surface);
+      object-fit: cover;
+      box-shadow: 0 0 16px rgba(0, 0, 0, 0.5);
+    }
+    .identity { min-width: 0; }
+    .identity h2 { overflow-wrap: anywhere; margin: 0; font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--ink); }
+    .identity a { color: var(--muted); font-family: var(--font-mono); font-size: 10px; text-decoration-color: var(--dim); text-underline-offset: 3px; }
+    .identity a:hover { color: #9ab8cc; }
+    .badge {
+      position: relative;
+      overflow: hidden;
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      margin-top: 6px;
+      padding: 2px 8px;
+      border: 1px solid var(--accent);
+      border-radius: 4px;
+      background: var(--accent-glow);
+      color: #a8c2d4;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .badge:after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.06), transparent 80%);
+      transform: translateX(-120%);
+      animation: tactical-shimmer 4s ease-in-out infinite;
+    }
+    .badge.priority-high { border-color: var(--red); background: var(--red-deep); color: #cfa2a0; }
+    .badge.priority-medium { border-color: var(--amber); background: var(--amber-deep); color: #cbb282; }
+    .fields {
+      display: grid;
+      gap: 0;
+      margin-top: 10px;
+      border: 1px solid var(--line-bright);
+      border-radius: 12px;
+      background: var(--surface-raised);
+      overflow: hidden;
+    }
+    .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 7px 11px; border-bottom: 1px solid var(--line); }
+    .field:last-child { border-bottom: 0; }
+    .field dt { color: var(--muted); font-family: var(--font-mono); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
+    .field dd { max-width: 60%; overflow-wrap: anywhere; margin: 0; color: var(--ink); font-family: var(--font-mono); font-size: 10px; text-align: right; }
+    .detail-section {
+      margin-top: 14px;
+      padding-left: 10px;
+      border-left: 2px solid var(--line-bright);
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      line-height: 1.65;
+    }
+    .detail-section strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 9px; letter-spacing: .1em; text-transform: uppercase; }
+
+    /* Error Banner */
+    .error-banner {
+      display: none;
+      margin: 0 0 10px;
+      padding: 10px 14px;
+      border: 1px solid rgba(155, 112, 41, 0.45);
+      border-left: 3px solid var(--amber);
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(155, 112, 41, 0.14), rgba(155, 112, 41, 0.03));
+      color: #c8b084;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.5;
+      animation: cad-slide-down .4s both;
+    }
+
+    /* Department Auth Gate */
+    .gate {
+      display: none;
+      width: min(100%, 860px);
+      min-height: calc(100vh - 140px);
+      margin: 0 auto;
+      padding: 6vh 0;
+      animation: cad-arrive .65s cubic-bezier(.2, .75, .2, 1) both;
+    }
+    .gate-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: center; width: 100%; }
+    .gate-title {
+      margin: 8px 0 14px;
+      font-family: var(--font-display);
+      font-size: clamp(40px, 6vw, 64px);
+      font-weight: 700;
+      line-height: .92;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .gate-title span { display: block; color: var(--accent); }
+    .gate-copy { max-width: 440px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; line-height: 1.75; }
+    .gate-box {
+      padding: 20px;
+      border: 1px solid var(--line-bright);
+      border-radius: var(--card-radius);
+      background: linear-gradient(135deg, rgba(76, 122, 150, 0.05), transparent 45%), var(--surface);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .gate-box h2 { margin: 0 0 4px; font-family: var(--font-display); font-size: 20px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink); }
+    .gate-box p { margin: 0 0 14px; color: var(--muted); font-family: var(--font-mono); font-size: 10px; line-height: 1.6; }
+    .department-list { display: grid; gap: 8px; }
+    .department-link {
+      position: relative;
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) 16px;
+      align-items: center;
+      gap: 10px;
+      min-height: 54px;
+      padding: 0 14px;
+      border: 1px solid var(--line-bright);
+      border-radius: 12px;
+      background: var(--surface-raised);
+      color: var(--ink);
+      text-decoration: none;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-align: left;
+      transition: transform .18s, border-color .18s, background .18s, box-shadow .18s;
+    }
+    .department-link:before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+      opacity: .45;
+    }
+    .department-link:hover {
+      transform: translateX(4px);
+      border-color: var(--accent);
+      background: #151b22;
+      box-shadow: -3px 0 14px rgba(76, 122, 150, 0.14);
+    }
+    .department-link:hover:before { opacity: 1; }
+    .department-link span:last-child { color: var(--accent); font-size: 14px; text-align: right; }
+    .gate-foot { margin-top: 14px; color: var(--dim); font-family: var(--font-mono); font-size: 9px; line-height: 1.6; }
+
+    /* Footer */
+    .footer {
+      height: 34px;
+      margin: 0 10px 8px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      border: 1px solid var(--line-bright);
+      border-radius: var(--card-radius);
+      background: var(--surface-header);
+      color: var(--dim);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: .06em;
+    }
+
+    @keyframes cad-arrive { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+    @keyframes cad-slide-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+    @keyframes cad-fade-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes cad-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+    @keyframes cad-pulse { 50% { opacity: .4; box-shadow: 0 0 3px var(--green); } }
+    @keyframes tactical-scan { 0% { transform: translateY(-100px); } 100% { transform: translateY(calc(100vh + 200px)); } }
+    @keyframes tactical-ring { 0% { opacity: .18; transform: scale(.75); } 100% { opacity: 0; transform: scale(1.55); } }
+    @keyframes tactical-shimmer { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+
+    @media (max-width: 1100px) {
+      .workspace { grid-template-columns: 190px minmax(320px, 1fr) 280px; }
+    }
+    @media (max-width: 900px) {
+      .topbar { margin: 6px 6px 0; }
+      .workspace { grid-template-columns: 170px minmax(300px, 1fr) 265px; }
+      .stats { gap: 0; }
+      .gate-grid { gap: 20px; }
+    }
+    @media (max-width: 700px) {
+      .topbar { height: 50px; margin: 6px 6px 0; padding: 0 12px; }
+      .topbar:before { display: none; }
+      .brand-name { font-size: 14px; }
+      .brand-sub { display: none; }
+      .brand img { width: 30px; height: 30px; }
+      .live-state { font-size: 0; }
+      .top-actions { gap: 10px; padding-left: 10px; }
+      .user-chip { font-size: 0; }
+      .user-chip img { width: 24px; height: 24px; }
+      .main { padding: 6px; }
+      .page-heading { height: auto; align-items: start; padding: 4px 6px; }
+      h1 { font-size: 22px; }
+      .subtitle { max-width: 210px; font-size: 8px; }
+      .stat { min-width: 50px; padding: 4px 8px; }
+      .stat strong { font-size: 15px; }
+      .stat span { font-size: 7px; }
+      .workspace { height: auto; min-height: 0; grid-template-columns: 1fr; border-radius: var(--card-radius); }
+      .incident-rail { max-height: 170px; border-right: 0; border-bottom: 1px solid var(--line); }
+      .incident-list { display: flex; overflow-x: auto; }
+      .incident-item { min-width: 190px; border-right: 1px solid var(--line); border-bottom: 0; }
+      .map-column { min-height: 420px; border-right: 0; border-bottom: 1px solid var(--line); }
+      #map { min-height: 360px; }
+      .legend-note { display: none; }
+      .detail { min-height: 300px; }
+      .gate { padding: 4vh 4px; }
+      .gate-grid { grid-template-columns: 1fr; gap: 22px; }
+      .gate-box { width: 100%; }
+      .footer { height: auto; min-height: 32px; margin: 0 6px 6px; padding: 8px 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/">
+        <img src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="">
+        <span class="brand-copy"><span class="brand-name">Ontario Border Dispatch</span><span class="brand-sub">Computer aided dispatch</span></span>
+      </a>
+      <div class="top-actions">
+        <div class="live-state"><span class="live-dot" id="liveDot"></span><span id="liveText">Awaiting authorization</span></div>
+        <div class="user-chip" id="userChip" hidden><img id="discordAvatar" alt=""><span id="discordName"></span></div>
+        <button class="text-button" id="logoutButton" type="button" hidden title="Sign out of the CAD">Sign out</button>
+      </div>
+    </header>
+    <main class="main">
+      <div class="error-banner" id="errorBanner" role="status"></div>
+      <section class="gate" id="gate">
+        <div class="gate-grid">
+          <div>
+            <div class="eyebrow">Ontario Border Roleplay · Dispatch operations</div>
+            <h1 class="gate-title">Department <span>CAD</span></h1>
+            <p class="gate-copy">Live calls and field units for authorized department members. Sign in with Discord, hold your department role, and be active on that team in ER:LC.</p>
+          </div>
+          <div class="gate-box">
+            <h2>Select department</h2>
+            <p>Access is checked against your Discord role and linked in-game account.</p>
+            <nav class="department-list" aria-label="CAD departments">
+              <a class="department-link" href="/auth/discord?department=cbsa"><img src="/assets/cad/cbsa.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Canada Border Services Agency</span><span aria-hidden="true">↗</span></a>
+              <a class="department-link" href="/auth/discord?department=opp"><img src="/assets/cad/opp.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Provincial Patrol</span><span aria-hidden="true">↗</span></a>
+              <a class="department-link" href="/auth/discord?department=fire"><img src="/assets/cad/fire.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Border Fire Service</span><span aria-hidden="true">↗</span></a>
+              <a class="department-link" href="/auth/discord?department=dot"><img src="/assets/cad/dot.png" alt="" style="width:32px;height:32px;object-fit:contain"><span>Ontario Border Department of Transportation</span><span aria-hidden="true">↗</span></a>
+            </nav>
+            <div class="gate-foot">Department data is restricted to members with the matching role who are currently in-game on that team.</div>
+          </div>
+        </div>
+      </section>
+      <section id="cadApp" hidden>
+        <div class="page-heading">
+          <div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div>
+          <div class="stats" aria-label="Live totals">
+            <div class="stat"><strong id="unitCount">0</strong><span>Units</span></div>
+            <div class="stat"><strong id="callCount">0</strong><span>Open calls</span></div>
+            <div class="stat"><strong id="highCount">0</strong><span>Priority 1</span></div>
+          </div>
+        </div>
+        <div class="workspace">
+          <aside class="incident-rail" aria-label="Active call queue">
+            <div class="rail-heading"><strong>ACTIVE INCIDENTS</strong><span id="incidentCount">0 / 0</span></div>
+            <div class="incident-list" id="incidentList"><div class="empty-state" style="min-height:180px"><strong>NO ACTIVE CALLS</strong></div></div>
+          </aside>
+          <section class="map-column" aria-label="Department map">
+            <div class="map-toolbar">
+              <div class="map-label"><strong>Field map</strong><span>·</span><span id="mapCoordinates">X 0 · Z 0</span></div>
+              <div class="map-controls">
+                <button class="tool-button" id="unitsToggle" type="button" aria-label="Toggle unit markers" aria-pressed="true" title="Show or hide units">U</button>
+                <button class="tool-button" id="callsToggle" type="button" aria-label="Toggle call markers" aria-pressed="true" title="Show or hide calls">C</button>
+                <button class="tool-button" id="recenterButton" type="button" aria-label="Show all units and calls" title="Show all units and calls">⌗</button>
+              </div>
+            </div>
+            <div id="map" role="application" aria-label="ER:LC department map"></div>
+            <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
+          </section>
+          <aside class="detail" aria-label="Selected unit or call details">
+            <div class="detail-heading"><strong id="detailHeading">Unit / call detail</strong><span id="followState">No selection</span></div>
+            <div class="detail-content" id="detailContent">
+              <div class="empty-state"><span class="empty-glyph">+</span><strong>Nothing selected</strong><p>Select a unit or call marker to open its live detail panel.</p></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+    <footer class="footer"><span>ONTARIO BORDER DISPATCH · AUTHORIZED DEPARTMENT ACCESS</span><span id="discordFooter"></span></footer>
+  </div>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const byId = (id) => document.getElementById(id);
+    const gate = byId("gate");
+    const app = byId("cadApp");
+    const banner = byId("errorBanner");
+    const unitMarkers = new Map();
+    const callMarkers = new Map();
+    let map;
+    let selected = null;
+    let following = false;
+    let showUnits = true;
+    let showCalls = true;
+    let firstData = true;
+    let pollTimer;
+    let lastUnits = [];
+    let lastCalls = [];
+
+    function setLiveState(state, label) {
+      byId("liveDot").className = `live-dot ${state}`;
+      byId("liveText").textContent = label;
+    }
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (char) => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", "\"":"&quot;", "'":"&#39;"}[char]));
+    }
+    function showError(message) {
+      if (!message) return;
+      banner.textContent = message;
+      banner.style.display = "block";
+    }
+    function showGate(message) {
+      app.hidden = true;
+      gate.style.display = "block";
+      byId("logoutButton").hidden = true;
+      byId("userChip").hidden = true;
+      setLiveState("offline", "Access required");
+      showError(message);
+    }
+    function startMap() {
+      if (map) return;
+      map = L.map("map", { crs: L.CRS.Simple, minZoom: -5, maxZoom: 5, zoomControl: true, attributionControl: false, zoomSnap: .25 });
+      map.setView([0, 0], -2);
+      map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round(event.latlng.lng)} · Z ${Math.round(event.latlng.lat)}`);
+      map.on("click", () => { if (following) setFollowing(false); });
+      setTimeout(() => map.invalidateSize(), 50);
+    }
+    function markerPosition(item) { return [item.z, item.x]; }
+    function setFollowing(value) {
+      following = value;
+      byId("followState").textContent = value ? "Following" : (selected ? "Selected" : "No selection");
+      if (selected?.type === "unit" && unitMarkers.has(selected.key)) {
+        unitMarkers.get(selected.key).getElement()?.querySelector(".unit-marker")?.classList.toggle("selected", value);
+      }
+    }
+    function field(label, value) {
+      return `<div class="field"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || "Unavailable")}</dd></div>`;
+    }
+    function selectUnit(unit, marker) {
+      selected = { type: "unit", key: unit.username };
+      setFollowing(true);
+      if (marker) map.setView(markerPosition(unit), Math.max(map.getZoom(), 1), { animate: true });
+      renderUnitDetail(unit);
+    }
+    function renderUnitDetail(unit) {
+      byId("detailHeading").textContent = "FIELD UNIT";
+      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Vehicle</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div>${field("Unit status", "In service")}</dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. The map will stay centered on this unit until you stop following.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer"><span>Stop following unit</span><span aria-hidden="true">⌖</span></button>`;
+      byId("followButton").addEventListener("click", () => setFollowing(!following));
+      fetch(`/api/cad/unit-profile?username=${encodeURIComponent(unit.username)}`, { credentials: "same-origin" })
+        .then((response) => response.ok ? response.json() : null)
+        .then((profile) => {
+          if (!profile || selected?.type !== "unit" || selected.key !== unit.username) return;
+          if (profile.headshot_url) byId("robloxHeadshot").src = profile.headshot_url;
+          const link = byId("robloxProfileLink");
+          if (profile.profile_url) { link.href = profile.profile_url; link.hidden = false; }
+          byId("robloxId").textContent = profile.roblox_id ? `Roblox ID ${profile.roblox_id}` : "Roblox profile";
+        }).catch(() => {});
+    }
+    function updateUnitDetail(unit) {
+      if (selected?.type !== "unit") return;
+      if (byId("selectedCallsign")) byId("selectedCallsign").textContent = unit.callsign;
+      if (byId("selectedDepartment")) byId("selectedDepartment").textContent = unit.team;
+      if (byId("selectedVehicle")) byId("selectedVehicle").textContent = unit.vehicle;
+      if (byId("selectedX")) byId("selectedX").textContent = Math.round(unit.x);
+      if (byId("selectedZ")) byId("selectedZ").textContent = Math.round(unit.z);
+    }
+    function selectCall(call, marker) {
+      selected = { type: "call", key: String(call.call_number) };
+      setFollowing(false);
+      if (marker) map.setView(markerPosition(call), Math.max(map.getZoom(), 1), { animate: true });
+      byId("detailHeading").textContent = `CALL ${call.call_number}`;
+      const priority = String(call.priority || "medium").toLowerCase();
+      byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0;color:var(--red)">!</div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>`;
+    }
+    function makeUnitMarker(unit) {
+      const marker = L.marker(markerPosition(unit), { icon: L.divIcon({ className: "unit-icon", html: `<div class="unit-marker">${escapeHtml(unit.callsign)}</div>`, iconSize: [42, 38], iconAnchor: [21, 19] }) });
+      marker.on("click", () => selectUnit(unit, marker));
+      return marker;
+    }
+    function makeCallMarker(call) {
+      const marker = L.marker(markerPosition(call), { icon: L.divIcon({ className: "call-icon", html: `<div class="call-marker"><span>${escapeHtml(call.call_number).slice(-4)}</span></div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) });
+      marker.on("click", () => selectCall(call, marker));
+      return marker;
+    }
+    function updateMarkers(items, registry, createMarker, visible, kind) {
+      const current = new Set(items.map((item) => String(kind === "unit" ? item.username : item.call_number)));
+      for (const [key, marker] of registry) {
+        if (!current.has(key)) { map.removeLayer(marker); registry.delete(key); }
+      }
+      for (const item of items) {
+        const key = String(kind === "unit" ? item.username : item.call_number);
+        let marker = registry.get(key);
+        if (!marker) { marker = createMarker(item); registry.set(key, marker); }
+        else marker.setLatLng(markerPosition(item));
+        if (visible && !map.hasLayer(marker)) marker.addTo(map);
+        if (!visible && map.hasLayer(marker)) map.removeLayer(marker);
+        if (kind === "unit" && selected?.type === "unit" && selected.key === key) {
+          if (following) map.panTo(markerPosition(item), { animate: false });
+          updateUnitDetail(item);
+        }
+      }
+    }
+    function renderIncidentQueue(calls) {
+      const list = byId("incidentList");
+      byId("incidentCount").textContent = `${calls.length} / ${calls.filter((call) => String(call.priority).toLowerCase() === "high").length} PRI-1`;
+      if (!calls.length) {
+        list.innerHTML = '<div class="empty-state" style="min-height:180px"><strong>NO ACTIVE CALLS</strong></div>';
+        return;
+      }
+      list.innerHTML = calls.map((call) => {
+        const priority = String(call.priority || "medium").toLowerCase();
+        const active = selected?.type === "call" && selected.key === String(call.call_number) ? " active" : "";
+        return `<button type="button" class="incident-item priority-${escapeHtml(priority)}${active}" data-call-number="${escapeHtml(call.call_number)}"><span class="incident-priority"></span><span class="incident-main"><span class="incident-meta"><span>${escapeHtml(call.call_number)}</span><span>${escapeHtml(priority).toUpperCase()}</span></span><span class="incident-location">${escapeHtml(call.location)}</span><span class="incident-details">${escapeHtml(call.details)}</span></span></button>`;
+      }).join("");
+      list.querySelectorAll(".incident-item").forEach((button) => {
+        button.addEventListener("click", () => {
+          const call = calls.find((item) => String(item.call_number) === button.dataset.callNumber);
+          if (call) selectCall(call, callMarkers.get(String(call.call_number)));
+          renderIncidentQueue(calls);
+        });
+      });
+    }
+    function renderData(data) {
+      lastUnits = data.units || [];
+      lastCalls = data.calls || [];
+      byId("departmentTitle").textContent = `${data.department_label} CAD`;
+      byId("departmentEyebrow").textContent = `${data.department_label} operations desk`;
+      byId("unitCount").textContent = lastUnits.length;
+      byId("callCount").textContent = lastCalls.length;
+      byId("highCount").textContent = lastCalls.filter((call) => String(call.priority).toLowerCase() === "high").length;
+      byId("updatedAt").textContent = `Updated ${new Date(data.updated_at * 1000).toLocaleTimeString()}`;
+      renderIncidentQueue(lastCalls);
+      updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
+      updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
+      if (firstData) {
+        const points = [...lastUnits, ...lastCalls].map(markerPosition);
+        if (points.length > 1) map.fitBounds(points, { padding: [55, 55], maxZoom: 0 });
+        else if (points.length === 1) map.setView(points[0], 0);
+        firstData = false;
+      }
+      if (selected?.type === "call") {
+        const updatedCall = lastCalls.find((call) => String(call.call_number) === selected.key);
+        if (updatedCall) renderCallDetailOnly(updatedCall);
+        else { selected = null; showEmptyDetail(); }
+      }
+    }
+    function renderCallDetailOnly(call) {
+      byId("detailHeading").textContent = `CALL ${call.call_number}`;
+      const priority = String(call.priority || "medium").toLowerCase();
+      byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0;color:var(--red)">!</div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>`;
+    }
+    function showEmptyDetail() {
+      byId("detailHeading").textContent = "UNIT / CALL DETAIL";
+      byId("followState").textContent = "No selection";
+      byId("detailContent").innerHTML = '<div class="empty-state"><span class="empty-glyph">+</span><strong>Nothing selected</strong><p>Select a unit or call marker to open its live detail panel.</p></div>';
+    }
+    async function checkHealth() {
+      try {
+        const response = await fetch("/health", { credentials: "same-origin", cache: "no-store" });
+        const health = await response.json();
+        if (!response.ok || health.announcer_api !== "ok") {
+          setLiveState("offline", "Announcer API outage");
+          showError("The CAD service is running, but the announcer/API service is unreachable. Live units and calls may be delayed.");
+        } else {
+          banner.style.display = "none";
+        }
+      } catch (_) {
+        setLiveState("offline", "CAD service outage");
+        showError("The CAD website is unreachable. Reopen this page after the CAD service returns.");
+      }
+    }
+    async function poll() {
+      try {
+        const response = await fetch("/api/cad/live", { credentials: "same-origin", cache: "no-store" });
+        if (response.status === 401 || response.status === 403) {
+          const error = await response.json();
+          showGate(error.error || "Your CAD access is no longer active.");
+          return;
+        }
+        if (!response.ok) throw new Error((await response.json()).error || "Live feed unavailable");
+        const data = await response.json();
+        gate.style.display = "none";
+        app.hidden = false;
+        banner.style.display = "none";
+        byId("logoutButton").hidden = false;
+        byId("userChip").hidden = false;
+        byId("discordName").textContent = data.user.name;
+        if (data.user.avatar) byId("discordAvatar").src = data.user.avatar;
+        setLiveState("", "Live · ER:LC");
+        renderData(data);
+      } catch (error) {
+        setLiveState("stale", "Feed delayed");
+        showError(error.message || "The ER:LC live feed could not be reached.");
+      } finally {
+        if (!app.hidden) pollTimer = setTimeout(poll, 1000);
+      }
+    }
+    byId("unitsToggle").addEventListener("click", () => {
+      showUnits = !showUnits;
+      byId("unitsToggle").setAttribute("aria-pressed", String(showUnits));
+      updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
+    });
+    byId("callsToggle").addEventListener("click", () => {
+      showCalls = !showCalls;
+      byId("callsToggle").setAttribute("aria-pressed", String(showCalls));
+      updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
+    });
+    byId("recenterButton").addEventListener("click", () => {
+      setFollowing(false);
+      const points = [...lastUnits, ...lastCalls].map(markerPosition);
+      if (points.length > 1) map.fitBounds(points, { padding: [55, 55], maxZoom: 0 });
+      else if (points.length === 1) map.setView(points[0], 0);
+    });
+    byId("logoutButton").addEventListener("click", () => window.location.assign("/auth/logout"));
+    byId("refreshRate").textContent = "1";
+    checkHealth();
+    setInterval(checkHealth, 15000);
+    fetch("/api/cad/config", { credentials: "same-origin" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((config) => {
+        if (!config?.discord_invite_url) return;
+        const footer = byId("discordFooter");
+        footer.innerHTML = ` · <a href="${escapeHtml(config.discord_invite_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--muted)">Discord server ↗</a>`;
+      }).catch(() => {});
+    const errorMessage = new URLSearchParams(window.location.search).get("error");
+    if (errorMessage) showError(errorMessage);
+    if (window.L) startMap();
+    else showError("Map library could not load. Check the browser network connection and reload.");
+    poll();
+  </script>
+</body>
+</html>

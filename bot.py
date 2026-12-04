@@ -16,8 +16,10 @@ import datetime
 import time
 import uuid
 import base64
+import hashlib
+import hmac
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from nacl.signing import VerifyKey
 from nacl.exceptions import BadSignatureError
 from gtts import gTTS
@@ -43,6 +45,7 @@ BASE_DIR = Path(__file__).resolve().parent
 INDEX_PATH = BASE_DIR / "index.html"
 LOGO_PATH = BASE_DIR / "Ontario Border Dispatch Logo.jpg"
 KP_LOGO_PATH = BASE_DIR / "KryptonPeak Logo.png"
+CAD_PATH = BASE_DIR / "cad.html"
 
 # --- Security & Tokens ---
 MAIN_BOT_TOKEN = os.getenv("MAIN_BOT_TOKEN")
@@ -80,9 +83,41 @@ ERLC_API_URL = "https://api.erlc.gg/v2/server"
 # ER:LC v2 only includes the player list when Players=true is requested.
 ERLC_PLAYERS_URL = f"{ERLC_API_URL}?Players=true"
 ERLC_EMERGENCY_CALLS_URL = f"{ERLC_API_URL}?EmergencyCalls=true&Players=true"
+CAD_DEPARTMENTS = {
+    "cbsa": {"label": "Canada Border Services Agency", "role_id": os.getenv("CAD_CBSA_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
+    "opp": {"label": "Ontario Provincial Patrol", "role_id": os.getenv("CAD_OPP_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
+    "fire": {"label": "Ontario Border Fire Service", "role_id": os.getenv("CAD_FIRE_ROLE_ID", "")},
+    "dot": {"label": "Ontario Border Department of Transportation", "role_id": os.getenv("CAD_DOT_ROLE_ID", "")},
+}
+CAD_GUILD_ID = os.getenv("CAD_GUILD_ID", "")
+CAD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
+CAD_CLIENT_SECRET = os.getenv("DISCORD_CLIENT_SECRET", "")
+CAD_REDIRECT_URI = os.getenv("DISCORD_REDIRECT_URI", "")
+CAD_SESSION_SECRET = os.getenv("CAD_SESSION_SECRET", "")
+CAD_COOKIE_SECURE = os.getenv("CAD_COOKIE_SECURE", "true").strip().lower() not in {"0", "false", "no"}
+CAD_SESSION_TTL = 8 * 60 * 60
+CAD_API_KEY = os.getenv("CAD_API_KEY", "")
+CAD_PLAYER_CACHE_TTL = float(os.getenv("CAD_PLAYER_CACHE_TTL", "1"))
+CAD_ROLE_CACHE_TTL = 30
+_cad_member_roles = {}
+_cad_role_lock = asyncio.Lock()
+_cad_player_snapshot = {"ts": 0.0, "players": None}
+_cad_player_lock = asyncio.Lock()
+_cad_profile_cache = {}
+_cad_player_snapshot = {"ts": 0.0, "players": None}
+_cad_emergency_snapshot = {"ts": 0.0, "calls": []}
+_cad_snapshot_lock = asyncio.Lock()
 EMERGENCY_TEAMS = ["police", "sheriff", "fire", "rescue", "transportation", "dot"]
 ON_SCENE_RADIUS = 100
-DEPARTMENT_LABELS = {"police": "Police", "fire": "Fire", "dot": "MOT"}
+# Gives the ER:LC webhook time to deliver a call before polling posts it, avoiding duplicates.
+CALL_POLL_GRACE_SECONDS = 20
+ERLC_OUTAGE_ALERT_SECONDS = 5 * 60
+CALL_HISTORY_LIMIT = 1000
+DEPARTMENT_LABELS = {
+    "police": "Police",
+    "fire": "Ontario Border Fire Service",
+    "dot": "Ontario Border Department of Transportation",
+}
 
 # -vn: ignore any embedded cover art/video stream. -loglevel error: hide harmless bitrate warnings.
 FFMPEG_KWARGS = {"options": "-vn -loglevel error"}
@@ -107,6 +142,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR") or DEFAULT_DATA_DIR)
 LINKS_PATH = DATA_DIR / "links.json"
 CALLSIGN_STATE_PATH = DATA_DIR / "callsign_state.json"
 DISPATCH_CALLS_PATH = DATA_DIR / "dispatch_calls.json"
+CALL_HISTORY_PATH = DATA_DIR / "call_history.json"
 _links = {}          # discord_id (str) -> ER:LC username
 _pending_links = {}  # discord_id (str) -> {"name", "code", "expires", "created", "attempts"}
 _managed_callsigns = {}  # discord_id (str) -> previous Discord server nickname
@@ -258,6 +294,42 @@ def save_dispatch_calls(calls):
 load_callsign_state()
 
 
+def load_call_history():
+    try:
+        history = json.loads(CALL_HISTORY_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, json.JSONDecodeError):
+        logger.exception("Could not load call history: path=%s", CALL_HISTORY_PATH)
+        return []
+    return [entry for entry in history if isinstance(entry, dict)] if isinstance(history, list) else []
+
+
+def append_call_history(tracked, reason):
+    responders = tracked.get("responders", {})
+    response_times = [r["at"] - tracked["created_at"] for r in responders.values() if isinstance(r.get("at"), (int, float))]
+    entry = {
+        "call_number": tracked.get("call_number"),
+        "departments": tracked.get("departments", []),
+        "priority": tracked.get("priority"),
+        "location": tracked.get("location"),
+        "details": tracked.get("details"),
+        "created_at": tracked["created_at"],
+        "completed_at": time.time(),
+        "reason": reason,
+        "responder_count": len(responders),
+        "first_response_seconds": min(response_times) if response_times else None,
+    }
+    history = (load_call_history() + [entry])[-CALL_HISTORY_LIMIT:]
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        temporary = CALL_HISTORY_PATH.with_suffix(".tmp")
+        temporary.write_text(json.dumps(history, indent=2), encoding="utf-8")
+        os.replace(temporary, CALL_HISTORY_PATH)
+    except (OSError, TypeError, ValueError):
+        logger.exception("Could not save call history: path=%s", CALL_HISTORY_PATH)
+
+
 # --- TTS ---
 def generate_tts_file(text, filename) -> bool:
     try:
@@ -330,7 +402,7 @@ def safe_remove(*paths):
 
 
 # --- ER:LC Player Fetch (shared + cached so one scan serves every member) ---
-ERLC_CACHE_TTL = 8
+ERLC_CACHE_TTL = float(os.getenv("ERLC_CACHE_TTL", "1"))
 _erlc_cache = {"ts": 0.0, "players": None}
 _erlc_lock = asyncio.Lock()
 
@@ -348,7 +420,9 @@ def format_callsign_prefix(callsign, username):
     username = str(username or "").strip()
     if not callsign or not username:
         return None
-    return f"{callsign} | {username}"[:32]
+    prefix = f"{callsign} | "
+    # Truncate the username, never the callsign, so the prefix always survives Discord's 32-char limit.
+    return (prefix[:32] + username[: max(0, 32 - len(prefix))]).rstrip()
 
 
 async def fetch_erlc_players():
@@ -374,6 +448,8 @@ async def fetch_erlc_players():
             logger.error("ERLC player lookup returned an invalid response shape")
             return None
         players = data.get("Players") or []
+        if not players:
+            logger.warning("ERLC player list is empty: response_keys=%s", sorted(data.keys()))
         _erlc_cache.update(ts=time.monotonic(), players=players)
         logger.info("ERLC player lookup succeeded: %d players", len(players))
         return players
@@ -570,7 +646,8 @@ def _player_dict(p):
 async def fetch_user_game_data(member: discord.Member):
     """Returns (data, status). status: success | not_in_game | erlc_error"""
     players = await fetch_erlc_players()
-    if players is None:
+    # An empty list while someone is in RTO means the API/server is unreliable, not that they left.
+    if not players:
         return None, "erlc_error"
 
     # 1. Verified /link (authoritative)
@@ -831,6 +908,12 @@ class MainBot(commands.Bot):
         self.first_scan_complete = False
         self.warning_lock = asyncio.Lock()
         self.syncing = set()
+        self.rto_strikes = {}
+        self.seen_call_numbers = set()
+        self.call_first_seen = {}
+        self.erlc_down_since = None
+        self.erlc_down_alerted = False
+        self._calls_baselined = False
         self._announced = False
         self.tracked_calls = load_dispatch_calls()
         self.registered_call_views = set()
@@ -988,6 +1071,9 @@ class MainBot(commands.Bot):
         tracked["completed"] = True
         tracked["completion_reason"] = reason
         tracked["completed_at"] = time.time()
+        if not tracked.get("history_saved"):
+            tracked["history_saved"] = True
+            append_call_history(tracked, reason)
         logger.info(
             "Completing tracked call: tracking_id=%s call_number=%s reason=%r",
             tracking_id,
@@ -1002,9 +1088,6 @@ class MainBot(commands.Bot):
 
     @tasks.loop(seconds=15)
     async def sync_call_completion(self):
-        if not self.tracked_calls:
-            return
-
         logger.debug("Starting tracked-call synchronization: tracked_calls=%d", len(self.tracked_calls))
         data = None
         if ERLC_SERVER_KEY:
@@ -1026,6 +1109,7 @@ class MainBot(commands.Bot):
                 logger.exception("Could not fetch ER:LC call status")
 
         live_calls = data.get("EmergencyCalls") if isinstance(data, dict) else None
+        await self.track_erlc_outage(bool(ERLC_SERVER_KEY) and data is None)
         players = data.get("Players") if isinstance(data, dict) else None
         if live_calls is not None and not isinstance(live_calls, list):
             logger.error("ER:LC call status response contained an invalid EmergencyCalls list")
@@ -1050,6 +1134,8 @@ class MainBot(commands.Bot):
         )
 
         await self.restore_tracked_call_messages()
+        if live_calls is not None:
+            await self.dispatch_untracked_calls(live_calls, players)
         now = time.time()
         for tracking_id, tracked in list(self.tracked_calls.items()):
             if tracked.get("completed"):
@@ -1113,6 +1199,66 @@ class MainBot(commands.Bot):
                 save_dispatch_calls(self.tracked_calls)
                 await self.refresh_call_messages(tracking_id)
 
+    async def track_erlc_outage(self, failed):
+        channel = await get_text_channel("staff_log")
+        if not failed:
+            if self.erlc_down_alerted and channel:
+                await channel.send("✅ ER:LC API connection restored.")
+            self.erlc_down_since = None
+            self.erlc_down_alerted = False
+            return
+        if self.erlc_down_since is None:
+            self.erlc_down_since = time.monotonic()
+        downtime = time.monotonic() - self.erlc_down_since
+        if downtime >= ERLC_OUTAGE_ALERT_SECONDS and not self.erlc_down_alerted and channel:
+            try:
+                await channel.send(
+                    f"⚠️ ER:LC API has been unreachable for {int(downtime // 60)} minutes. "
+                    "New calls and RTO verification are affected."
+                )
+                self.erlc_down_alerted = True
+            except discord.HTTPException:
+                logger.exception("Could not send ER:LC outage alert")
+
+    async def dispatch_untracked_calls(self, live_calls, players):
+        """Polls ER:LC so calls are dispatched even when the webhook never fires."""
+        names_by_id = {}
+        for player in players or []:
+            name, _, user_id = str(player.get("Player", "")).partition(":")
+            if user_id.strip():
+                names_by_id[user_id.strip()] = name.strip()
+        tracked_numbers = {str(t["call_number"]) for t in self.tracked_calls.values() if t.get("call_number")}
+        pending = [t for t in self.tracked_calls.values() if not t.get("call_number") and not t.get("completed")]
+        for call in live_calls:
+            if not isinstance(call, dict) or call.get("CallNumber") is None:
+                continue
+            number = str(call["CallNumber"])
+            if number in self.seen_call_numbers or number in tracked_numbers:
+                self.seen_call_numbers.add(number)
+                self.call_first_seen.pop(number, None)
+                continue
+            if not self._calls_baselined or any(matches_erlc_call(t, call) for t in pending):
+                # Open at startup, or the webhook copy is tracked and the matcher will attach the number.
+                self.seen_call_numbers.add(number)
+                continue
+            first_seen = self.call_first_seen.setdefault(number, time.monotonic())
+            if time.monotonic() - first_seen < CALL_POLL_GRACE_SECONDS:
+                continue
+            self.seen_call_numbers.add(number)
+            self.call_first_seen.pop(number, None)
+            caller_id = str(call.get("Caller") or "")
+            caller = f"{names_by_id[caller_id]}:{caller_id}" if caller_id in names_by_id else caller_id
+            logger.info("Dispatching call discovered by polling: call_number=%s", number)
+            await handle_911_event({
+                "Caller": caller or "Unknown Caller",
+                "CallNumber": number,
+                "Description": call.get("Description"),
+                "Location": call.get("PositionDescriptor"),
+                "Position": call.get("Position"),
+                "Team": call.get("Team"),
+            }, event_ref=f"poll:{number}")
+        self._calls_baselined = True
+
     @sync_call_completion.before_loop
     async def before_call_completion_sync(self):
         await self.wait_until_ready()
@@ -1174,6 +1320,13 @@ class MainBot(commands.Bot):
                 reason,
             )
             return
+        # Require two consecutive failed checks so one stale API snapshot cannot eject a valid unit.
+        strikes = self.rto_strikes.get(member.id, 0) + 1
+        self.rto_strikes[member.id] = strikes
+        if strikes < 2:
+            logger.warning("RTO check failed (strike %d), will re-check: member=%s reason=%r", strikes, member.id, reason)
+            return
+        self.rto_strikes.pop(member.id, None)
         origin_channel = member.voice.channel
         logger.warning(
             "Moving member from RTO to waiting room: member=%s name=%r from_channel=%s to_channel=%s reason=%r",
@@ -1308,6 +1461,7 @@ class MainBot(commands.Bot):
                 member, waiting_room, "Dropped callsign",
                 "Attention unit: Please set your in-game callsign before entering RTO.")
         else:
+            self.rto_strikes.pop(member.id, None)
             await self.set_callsign_nickname(member, callsign)
 
     @tasks.loop(seconds=60)
@@ -1458,6 +1612,26 @@ async def botstatus(interaction: discord.Interaction):
         )
     )
     await interaction.response.send_message(view=view)
+
+
+@main_bot.tree.command(name="callstats", description="Shows call history statistics for the last 7 days")
+async def callstats(interaction: discord.Interaction):
+    if interaction.channel_id not in ALLOWED_COMMAND_CHANNELS:
+        await interaction.response.send_message(_wrong_channel_msg(), ephemeral=True)
+        return
+    cutoff = time.time() - 7 * 24 * 3600
+    recent = [c for c in await asyncio.to_thread(load_call_history) if c.get("completed_at", 0) >= cutoff]
+    if not recent:
+        await interaction.response.send_message("No completed calls in the last 7 days.", ephemeral=True)
+        return
+    lines = ["## Call statistics (7 days)", f"**Completed calls:** {len(recent)}"]
+    for dept, label in DEPARTMENT_LABELS.items():
+        dept_calls = [c for c in recent if dept in c.get("departments", [])]
+        times = [c["first_response_seconds"] for c in dept_calls if c.get("first_response_seconds") is not None]
+        average = f"{sum(times) / len(times) / 60:.1f} min" if times else "n/a"
+        unanswered = sum(1 for c in dept_calls if not c.get("responder_count"))
+        lines.append(f"**{label}:** {len(dept_calls)} calls, avg first response {average}, {unanswered} unanswered")
+    await interaction.response.send_message("\n".join(lines))
 
 
 def _wrong_channel_msg():
@@ -1863,15 +2037,6 @@ async def unlink_cmd(interaction: discord.Interaction):
 
 @main_bot.event
 async def on_message(message):
-    logger.info(
-        "Discord message event: message=%s guild=%s channel=%s author=%s author_bot=%s content_length=%d",
-        message.id,
-        getattr(message.guild, "id", None),
-        message.channel.id,
-        message.author.id,
-        message.author.bot,
-        len(message.content or ""),
-    )
     if message.author.bot:
         return
     if main_bot.user.mentioned_in(message) and not message.mention_everyone:
@@ -2076,6 +2241,7 @@ async def handle_enroute_click(interaction: discord.Interaction, tracking_id: st
         "callsign": callsign[:64],
         "department": department,
         "on_scene": False,
+        "at": time.time(),
     }
     if not save_dispatch_calls(main_bot.tracked_calls):
         tracked["responders"].pop(discord_id, None)
@@ -2089,6 +2255,19 @@ async def handle_enroute_click(interaction: discord.Interaction, tracking_id: st
         f"You're enroute as **{callsign}**.",
         ephemeral=True,
     )
+
+
+def cad_department_for_player_team(team: str):
+    normalized = str(team or "").strip().lower()
+    if "sheriff" in normalized or "provincial" in normalized:
+        return "opp"
+    if "police" in normalized or "border" in normalized or "law enforcement" in normalized:
+        return "cbsa"
+    if any(term in normalized for term in ("fire", "rescue", "ems", "medical", "ambulance")):
+        return "fire"
+    if "transport" in normalized or normalized in {"mot", "dot"}:
+        return "dot"
+    return None
 
 
 def department_for_player_team(team: str):
@@ -2248,6 +2427,9 @@ async def handle_911_event(payload: dict, event_ref=None):
     priority = classify_call_priority(payload, call_details)
     call_number = payload.get("CallNumber")
     call_number = str(call_number) if call_number is not None else None
+    if call_number and any(str(t.get("call_number")) == call_number for t in main_bot.tracked_calls.values()):
+        logger.info("Duplicate call ignored: event_ref=%s call_number=%s", event_ref, call_number)
+        return
     department_value = payload.get("Department") or payload.get("Team") or "police"
     department_values = department_value if isinstance(department_value, (list, tuple, set)) else [department_value]
     department_names = [
@@ -2351,7 +2533,18 @@ async def handle_911_event(payload: dict, event_ref=None):
                 channel.id,
                 type(channel).__name__,
             )
-            message = await channel.send(view=CallDispatchView(tracking_id, tracked))
+            message = None
+            for attempt in range(4):
+                try:
+                    message = await channel.send(view=CallDispatchView(tracking_id, tracked))
+                    break
+                except discord.HTTPException as e:
+                    # 4xx other than rate limits will not succeed on retry.
+                    if attempt == 3 or (400 <= e.status < 500 and e.status != 429):
+                        raise
+                    delay = 2 ** attempt
+                    logger.warning("Retrying 911 call post in %ss: tracking_id=%s route=%s status=%s", delay, tracking_id, key, e.status)
+                    await asyncio.sleep(delay)
             tracked["messages"].append(message)
             tracked["message_refs"].append({
                 "channel_id": message.channel.id,
@@ -2461,11 +2654,519 @@ async def handle_erlc_webhook(request):
         return web.Response(status=400, text="Bad Request")
 
 
+def cad_session_from_request(request):
+    if len(CAD_SESSION_SECRET) < 32:
+        return None
+    value = request.cookies.get("cad_session", "")
+    try:
+        encoded, signature = value.rsplit(".", 1)
+        expected = hmac.new(CAD_SESSION_SECRET.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(signature, expected):
+            return None
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        if payload.get("exp", 0) <= time.time():
+            return None
+        return payload
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def set_cad_session_cookie(response, payload, max_age):
+    encoded = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    signature = hmac.new(CAD_SESSION_SECRET.encode(), encoded.encode(), hashlib.sha256).hexdigest()
+    response.set_cookie(
+        "cad_session", f"{encoded}.{signature}", max_age=max_age,
+        httponly=True, secure=CAD_COOKIE_SECURE, samesite="Lax", path="/",
+    )
+
+
+def cad_json_error(message, status):
+    return web.json_response({"error": message}, status=status, headers={"Cache-Control": "no-store"})
+
+
+async def cad_page(request):
+    return await file_handler(CAD_PATH)(request)
+
+
+async def cad_login(request):
+    department = request.query.get("department", "").casefold()
+    config = CAD_DEPARTMENTS.get(department)
+    required = (CAD_CLIENT_ID, CAD_CLIENT_SECRET, CAD_REDIRECT_URI, CAD_GUILD_ID, MAIN_BOT_TOKEN, CAD_SESSION_SECRET)
+    if not config or not all(required) or len(CAD_SESSION_SECRET) < 32 or not config["role_id"].isdecimal():
+        return web.HTTPFound("/cad?error=CAD+sign-in+is+not+configured+for+this+department.")
+
+    state = secrets.token_urlsafe(32)
+    params = {
+        "client_id": CAD_CLIENT_ID,
+        "redirect_uri": CAD_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "identify",
+        "state": state,
+    }
+    response = web.HTTPFound(f"https://discord.com/oauth2/authorize?{urlencode(params)}")
+    response.set_cookie(
+        "cad_oauth_state", state, max_age=600, httponly=True,
+        secure=CAD_COOKIE_SECURE, samesite="Lax", path="/",
+    )
+    response.set_cookie("cad_department", department, max_age=600, httponly=True,
+                        secure=CAD_COOKIE_SECURE, samesite="Lax", path="/")
+    return response
+
+
+async def cad_guild_roles(discord_id, force=False):
+    now = time.monotonic()
+    cached = _cad_member_roles.get(str(discord_id))
+    if not force and cached and now - cached[0] < CAD_ROLE_CACHE_TTL:
+        return cached[1]
+    if not MAIN_BOT_TOKEN:
+        return None
+    async with _cad_role_lock:
+        cached = _cad_member_roles.get(str(discord_id))
+        if not force and cached and time.monotonic() - cached[0] < CAD_ROLE_CACHE_TTL:
+            return cached[1]
+        url = f"https://discord.com/api/v10/guilds/{CAD_GUILD_ID}/members/{discord_id}"
+        try:
+            async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+                async with session.get(url, headers={"Authorization": f"Bot {MAIN_BOT_TOKEN}"}) as response:
+                    if response.status == 404:
+                        return set()
+                    if response.status != 200:
+                        logger.error("CAD guild-member check failed: status=%s", response.status)
+                        return None
+                    member = await response.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            logger.exception("CAD guild-member check failed")
+            return None
+        roles = {str(role) for role in member.get("roles", [])} if isinstance(member, dict) else set()
+        _cad_member_roles[str(discord_id)] = (time.monotonic(), roles)
+        return roles
+
+
+async def cad_oauth_callback(request):
+    if request.query.get("error"):
+        return web.HTTPFound("/cad?error=Discord+sign-in+was+cancelled.")
+    state = request.query.get("state", "")
+    saved_state = request.cookies.get("cad_oauth_state", "")
+    department = request.cookies.get("cad_department", "")
+    config = CAD_DEPARTMENTS.get(department)
+    code = request.query.get("code")
+    if not state or not saved_state or not hmac.compare_digest(state, saved_state) or not code or not config:
+        return web.HTTPFound("/cad?error=Sign-in+expired+or+could+not+be+verified.+Please+try+again.")
+    if len(CAD_SESSION_SECRET) < 32:
+        return web.HTTPFound("/cad?error=CAD+session+security+is+not+configured.")
+
+    token_url = "https://discord.com/api/v10/oauth2/token"
+    token_data = {
+        "client_id": CAD_CLIENT_ID,
+        "client_secret": CAD_CLIENT_SECRET,
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": CAD_REDIRECT_URI,
+    }
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+            async with session.post(token_url, data=token_data) as response:
+                if response.status != 200:
+                    logger.warning("CAD OAuth token exchange failed: status=%s", response.status)
+                    return web.HTTPFound("/cad?error=Discord+sign-in+could+not+be+completed.")
+                token = await response.json(content_type=None)
+            async with session.get(
+                "https://discord.com/api/v10/users/@me",
+                headers={"Authorization": f"Bearer {token['access_token']}"},
+            ) as response:
+                if response.status != 200:
+                    return web.HTTPFound("/cad?error=Discord+identity+could+not+be+verified.")
+                user = await response.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, KeyError):
+        logger.exception("CAD OAuth callback failed")
+        return web.HTTPFound("/cad?error=Discord+sign-in+could+not+be+completed.")
+
+    discord_id = str(user.get("id", ""))
+    roles = await cad_guild_roles(discord_id, force=True)
+    if roles is None:
+        return web.HTTPFound("/cad?error=Could+not+verify+Discord+server+membership.")
+    if config["role_id"] not in roles:
+        return web.HTTPFound("/cad?error=You+do+not+have+the+required+department+role.")
+    linked_name = _links.get(discord_id)
+    players = await fetch_erlc_players()
+    if players is None:
+        return web.HTTPFound("/cad?error=ER%3ALC+is+unavailable.+Try+again+shortly.")
+    player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    if not player or cad_department_for_player_team(player.get("Team")) != department:
+        return web.HTTPFound("/cad?error=Link+your+account+and+join+your+department+in+ER%3ALC+before+signing+in.")
+
+    avatar_hash = user.get("avatar")
+    payload = {
+        "id": discord_id,
+        "name": user.get("global_name") or user.get("username") or "Discord user",
+        "avatar": f"https://cdn.discordapp.com/avatars/{discord_id}/{avatar_hash}.png" if avatar_hash else None,
+        "department": department,
+        "exp": int(time.time()) + CAD_SESSION_TTL,
+    }
+    response = web.HTTPFound("/cad")
+    set_cad_session_cookie(response, payload, CAD_SESSION_TTL)
+    response.del_cookie("cad_oauth_state", path="/")
+    response.del_cookie("cad_department", path="/")
+    return response
+
+
+async def cad_logout(request):
+    response = web.HTTPFound("/cad")
+    response.del_cookie("cad_session", path="/")
+    return response
+
+
+async def cad_fetch_live_snapshot():
+    """Fetches one ER:LC snapshot for CAD clients; unit and call markers refresh separately at the CAD cadence."""
+    now = time.monotonic()
+    if now - _cad_player_snapshot["ts"] < CAD_PLAYER_CACHE_TTL and _cad_player_snapshot["players"] is not None:
+        players = _cad_player_snapshot["players"]
+    else:
+        async with _cad_snapshot_lock:
+            now = time.monotonic()
+            if now - _cad_player_snapshot["ts"] < CAD_PLAYER_CACHE_TTL and _cad_player_snapshot["players"] is not None:
+                players = _cad_player_snapshot["players"]
+            else:
+                try:
+                    async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+                        async with session.get(ERLC_PLAYERS_URL, headers={"server-key": ERLC_SERVER_KEY}) as response:
+                            if response.status != 200:
+                                return None
+                            data = await response.json(content_type=None)
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    logger.exception("CAD ER:LC player snapshot failed")
+                    return None
+                if not isinstance(data, dict) or not isinstance(data.get("Players", []), list):
+                    return None
+                players = data.get("Players") or []
+                _cad_player_snapshot.update(ts=time.monotonic(), players=players)
+
+    if now - _cad_emergency_snapshot["ts"] >= CAD_PLAYER_CACHE_TTL:
+        async with _cad_snapshot_lock:
+            now = time.monotonic()
+            if now - _cad_emergency_snapshot["ts"] >= CAD_PLAYER_CACHE_TTL:
+                try:
+                    async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+                        async with session.get(ERLC_EMERGENCY_CALLS_URL, headers={"server-key": ERLC_SERVER_KEY}) as response:
+                            if response.status != 200:
+                                emergency_calls = []
+                            else:
+                                emergency_data = await response.json(content_type=None)
+                                emergency_calls = emergency_data.get("EmergencyCalls", []) if isinstance(emergency_data, dict) else []
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    logger.exception("CAD ER:LC emergency snapshot failed")
+                    emergency_calls = []
+                _cad_emergency_snapshot.update(ts=time.monotonic(), calls=emergency_calls)
+    return players, _cad_emergency_snapshot["calls"]
+
+
+async def cad_authorize(request):
+    session = cad_session_from_request(request)
+    if not session or not session.get("id"):
+        return None, None, None, cad_json_error("Sign in with Discord to access the CAD.", 401)
+    department = session.get("department")
+    config = CAD_DEPARTMENTS.get(department)
+    if not config or not config["role_id"].isdecimal():
+        return None, None, None, cad_json_error("This department CAD is not configured.", 503)
+    roles = await cad_guild_roles(session["id"])
+    if roles is None:
+        return None, None, None, cad_json_error("Discord membership could not be checked. Try again shortly.", 503)
+    if config["role_id"] not in roles:
+        return None, None, None, cad_json_error("Your department role is no longer active.", 403)
+    snapshot = await cad_fetch_live_snapshot()
+    if snapshot is None:
+        return None, None, None, cad_json_error("ER:LC is unavailable; live department access cannot be verified.", 503)
+    players = snapshot[0]
+    if not players:
+        return None, None, None, cad_json_error("Join your linked account to your department in ER:LC to use the CAD.", 403)
+    linked_name = _links.get(str(session["id"]))
+    player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    if not player or cad_department_for_player_team(player.get("Team")) != department:
+        return None, None, None, cad_json_error("Join your linked account to your department in ER:LC to use the CAD.", 403)
+    return session, player, players, None
+
+
+async def cad_live_data(request):
+    session, own_player, players, error = await cad_authorize(request)
+    if error:
+        return error
+    department = session["department"]
+    emergency_snapshot = await cad_fetch_live_snapshot()
+    emergency_calls = emergency_snapshot[1] if emergency_snapshot else []
+    units = []
+    for player in players:
+        if cad_department_for_player_team(player.get("Team")) != department:
+            continue
+        location = player.get("Location")
+        if not isinstance(location, dict):
+            continue
+        try:
+            x, z = float(location["LocationX"]), float(location["LocationZ"])
+            if not all(math.isfinite(value) for value in (x, z)):
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        vehicle = player.get("Vehicle") or player.get("VehicleName") or player.get("VehicleType")
+        if isinstance(vehicle, dict):
+            vehicle = vehicle.get("Name") or vehicle.get("name") or vehicle.get("DisplayName")
+        units.append({
+            "username": parse_player_name(player),
+            "callsign": clean_field(player.get("Callsign"), "No callsign", 64),
+            "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64),
+            "vehicle": clean_field(vehicle, "Vehicle unavailable", 96),
+            "x": x,
+            "z": z,
+        })
+    calls = []
+    seen_call_numbers = set()
+    for live_call in emergency_calls:
+        if not isinstance(live_call, dict) or live_call.get("CallNumber") is None:
+            continue
+        call_number = str(live_call["CallNumber"])
+        position = live_call.get("Position")
+        if not isinstance(position, (list, tuple)) or len(position) < 2:
+            continue
+        try:
+            x, z = float(position[0]), float(position[1])
+            if not all(math.isfinite(value) for value in (x, z)):
+                continue
+        except (TypeError, ValueError):
+            continue
+        call_department = department_for_player_team(live_call.get("Department") or live_call.get("Team") or "")
+        if call_department and call_department != department:
+            continue
+        if department not in ("police", "fire", "dot"):
+            continue
+        seen_call_numbers.add(call_number)
+        calls.append({
+            "call_number": call_number,
+            "priority": classify_call_priority(live_call, str(live_call.get("Description") or "")),
+            "caller": clean_field(live_call.get("Caller"), "Unknown Caller", 256),
+            "location": clean_field(live_call.get("PositionDescriptor"), "Unknown Location", 256),
+            "details": clean_field(live_call.get("Description"), "No details provided", 1024),
+            "x": x,
+            "z": z,
+            "created_at": time.time(),
+        })
+    for tracked in main_bot.tracked_calls.values():
+        if tracked.get("completed") or department not in tracked.get("departments", []):
+            continue
+        position = tracked.get("call_position")
+        if not isinstance(position, (list, tuple)) or len(position) < 2:
+            continue
+        try:
+            x, z = float(position[0]), float(position[1])
+            if not all(math.isfinite(value) for value in (x, z)):
+                continue
+        except (TypeError, ValueError):
+            continue
+        calls.append({
+            "call_number": tracked.get("call_number") or "Unnumbered",
+            "priority": tracked.get("priority", "medium"),
+            "caller": tracked.get("caller", "Unknown Caller"),
+            "location": tracked.get("location", "Unknown Location"),
+            "details": tracked.get("details", "No details provided"),
+            "x": x,
+            "z": z,
+            "created_at": tracked.get("created_at"),
+        })
+    own_username = parse_player_name(own_player)
+    return web.json_response({
+        "department": department,
+        "department_label": CAD_DEPARTMENTS[department]["label"],
+        "user": {"name": session.get("name"), "avatar": session.get("avatar"), "player": own_username},
+        "units": units,
+        "calls": calls,
+        "updated_at": time.time(),
+    }, headers={"Cache-Control": "no-store"})
+
+
+async def cad_unit_profile(request):
+    session, _, players, error = await cad_authorize(request)
+    if error:
+        return error
+    username = request.query.get("username", "").strip()
+    live_unit = next((p for p in players if normalize_player_name(parse_player_name(p)) == normalize_player_name(username)
+                      and cad_department_for_player_team(p.get("Team")) == session["department"]), None)
+    if not live_unit:
+        return cad_json_error("That unit is no longer active in this department.", 404)
+    key = normalize_player_name(username)
+    cached = _cad_profile_cache.get(key)
+    if cached and time.monotonic() - cached[0] < 600:
+        return web.json_response(cached[1], headers={"Cache-Control": "private, max-age=60"})
+    try:
+        profile = await fetch_roblox_profile(username)
+    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError):
+        logger.exception("CAD Roblox profile lookup failed")
+        profile = None
+    result = {
+        "username": profile.get("username", username) if profile else username,
+        "roblox_id": profile.get("roblox_id") if profile else None,
+        "headshot_url": profile.get("headshot_url") if profile else None,
+        "profile_url": f"https://www.roblox.com/users/{profile['roblox_id']}/profile" if profile else None,
+    }
+    _cad_profile_cache[key] = (time.monotonic(), result)
+    return web.json_response(result, headers={"Cache-Control": "private, max-age=60"})
+
+
+async def cad_internal_authorize(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return cad_json_error("Invalid CAD authorization payload.", 400)
+    discord_id = str(payload.get("discord_id") or "")
+    department = str(payload.get("department") or "").casefold()
+    config = CAD_DEPARTMENTS.get(department)
+    if not discord_id or not config:
+        return cad_json_error("Invalid CAD authorization payload.", 400)
+    roles = await cad_guild_roles(discord_id, force=True)
+    if roles is None:
+        return cad_json_error("Discord membership could not be checked.", 503)
+    if config["role_id"] not in roles:
+        return cad_json_error("You do not have the required department role.", 403)
+    snapshot = await cad_fetch_live_snapshot()
+    if snapshot is None:
+        return cad_json_error("ER:LC is unavailable.", 503)
+    players = snapshot[0]
+    linked_name = _links.get(discord_id)
+    own_player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
+        return cad_json_error("Join your linked account to your department in ER:LC.", 403)
+    return web.json_response({"authorized": True, "own_username": parse_player_name(own_player)}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_live(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return cad_json_error("Invalid CAD live-data payload.", 400)
+    auth = await cad_internal_authorize_request(payload)
+    if auth is None:
+        return cad_json_error("CAD authorization failed.", 403)
+    department, own_player, players, emergency_calls = auth
+
+    units = []
+    for player in players:
+        if cad_department_for_player_team(player.get("Team")) != department:
+            continue
+        location = player.get("Location")
+        if not isinstance(location, dict):
+            continue
+        try:
+            x, z = float(location["LocationX"]), float(location["LocationZ"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) for value in (x, z)):
+            continue
+        vehicle = player.get("Vehicle") or player.get("VehicleName") or player.get("VehicleType")
+        if isinstance(vehicle, dict):
+            vehicle = vehicle.get("Name") or vehicle.get("name") or vehicle.get("DisplayName")
+        units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": clean_field(vehicle, "Vehicle unavailable", 96), "x": x, "z": z})
+
+    calls = []
+    seen = set()
+    snapshot = await cad_fetch_live_snapshot()
+    live_calls = snapshot[1] if snapshot else emergency_calls
+    for call in live_calls:
+        if not isinstance(call, dict) or call.get("CallNumber") is None:
+            continue
+        number = str(call["CallNumber"])
+        position = call.get("Position")
+        if not isinstance(position, (list, tuple)) or len(position) < 2:
+            continue
+        try:
+            x, z = float(position[0]), float(position[1])
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) for value in (x, z)):
+            continue
+        call_department = department_for_player_team(call.get("Department") or call.get("Team") or "")
+        if call_department != department:
+            continue
+        seen.add(number)
+        calls.append({"call_number": number, "priority": classify_call_priority(call, str(call.get("Description") or "")), "caller": clean_field(call.get("Caller"), "Unknown Caller", 256), "location": clean_field(call.get("PositionDescriptor"), "Unknown Location", 256), "details": clean_field(call.get("Description"), "No details provided", 1024), "x": x, "z": z, "created_at": time.time()})
+    for tracked in main_bot.tracked_calls.values():
+        if tracked.get("completed") or department not in tracked.get("departments", []) or str(tracked.get("call_number") or "") in seen:
+            continue
+        position = tracked.get("call_position")
+        if not isinstance(position, (list, tuple)) or len(position) < 2:
+            continue
+        try:
+            x, z = float(position[0]), float(position[1])
+        except (TypeError, ValueError):
+            continue
+        calls.append({"call_number": tracked.get("call_number") or "Unnumbered", "priority": tracked.get("priority", "medium"), "caller": tracked.get("caller", "Unknown Caller"), "location": tracked.get("location", "Unknown Location"), "details": tracked.get("details", "No details provided"), "x": x, "z": z, "created_at": tracked.get("created_at")})
+
+    return web.json_response({"department": department, "department_label": CAD_DEPARTMENTS[department]["label"], "units": units, "calls": calls, "updated_at": time.time()}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_authorize_request(payload):
+    discord_id = str(payload.get("discord_id") or "")
+    department = str(payload.get("department") or "").casefold()
+    config = CAD_DEPARTMENTS.get(department)
+    if not discord_id or not config:
+        return None
+    roles = await cad_guild_roles(discord_id)
+    if roles is None or config["role_id"] not in roles:
+        return None
+    snapshot = await cad_fetch_live_snapshot()
+    if snapshot is None:
+        return None
+    players, emergency_calls = snapshot
+    linked_name = _links.get(discord_id)
+    own_player = next((p for p in players if linked_name and normalize_player_name(parse_player_name(p)) == normalize_player_name(linked_name)), None)
+    if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
+        return None
+    return department, own_player, players, emergency_calls
+
+
+async def cad_internal_unit_profile(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except Exception:
+        return cad_json_error("Invalid CAD profile payload.", 400)
+    auth = await cad_internal_authorize_request(payload)
+    if auth is None:
+        return cad_json_error("CAD authorization failed.", 403)
+    _, _, players, _ = auth
+    username = str(payload.get("username") or "").strip()
+    department, _, _, _ = auth
+    live_unit = next((
+        p for p in players
+        if normalize_player_name(parse_player_name(p)) == normalize_player_name(username)
+        and cad_department_for_player_team(p.get("Team")) == department
+    ), None)
+    if not live_unit:
+        return cad_json_error("That unit is no longer active in this department.", 404)
+    key = normalize_player_name(username)
+    cached = _cad_profile_cache.get(key)
+    if cached and time.monotonic() - cached[0] < 600:
+        return web.json_response(cached[1], headers={"Cache-Control": "private, max-age=60"})
+    try:
+        profile = await fetch_roblox_profile(username)
+    except (aiohttp.ClientError, asyncio.TimeoutError, RuntimeError):
+        logger.exception("CAD Roblox profile lookup failed")
+        profile = None
+    result = {"username": profile.get("username", username) if profile else username, "roblox_id": profile.get("roblox_id") if profile else None, "headshot_url": profile.get("headshot_url") if profile else None, "profile_url": f"https://www.roblox.com/users/{profile['roblox_id']}/profile" if profile and profile.get("roblox_id") else None}
+    _cad_profile_cache[key] = (time.monotonic(), result)
+    return web.json_response(result, headers={"Cache-Control": "private, max-age=60"})
+
+
 async def start_webhook_server():
     app = web.Application()
     app.router.add_get("/", file_handler(INDEX_PATH))
     app.router.add_get("/Ontario Border Dispatch Logo.jpg", file_handler(LOGO_PATH))
     app.router.add_get("/KryptonPeak Logo.png", file_handler(KP_LOGO_PATH))
+    app.router.add_get("/health", lambda request: web.json_response({"status": "ok", "service": "announcer-api"}))
+    app.router.add_post("/api/internal/cad/authorize", cad_internal_authorize)
+    app.router.add_post("/api/internal/cad/live", cad_internal_live)
+    app.router.add_post("/api/internal/cad/unit-profile", cad_internal_unit_profile)
     app.router.add_post("/erlc-webhook", handle_erlc_webhook)
 
     runner = web.AppRunner(app)
