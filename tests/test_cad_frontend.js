@@ -36,10 +36,12 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const intervals = [];
   const requests = [];
   let mapCreatedVisible = false;
-  const map = { setView() {}, on() {}, invalidateSize() {} };
+  const map = { setView() {}, fitBounds() {}, on() {}, invalidateSize() {} };
+  let mapImage;
   const L = {
     CRS: { Simple: {} },
     map() { mapCreatedVisible = !element("cadApp").hidden; return map; },
+    imageOverlay(url, bounds) { mapImage = { url, bounds }; return { addTo() {} }; },
   };
   const response = (status, data) => ({ status, ok: status >= 200 && status < 300, json: async () => data });
   const body = createNode();
@@ -62,7 +64,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   };
   vm.runInNewContext(script, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { element, body, timers, intervals, requests, mapCreatedVisible };
+  return { element, body, timers, intervals, requests, mapCreatedVisible, mapImage };
 }
 
 function toastMessages(page) {
@@ -90,6 +92,7 @@ test("authorized feed opens CAD before initializing the map", async () => {
   assert.equal(page.element("gate").style.display, "none");
   assert.equal(page.body.classList.contains("gate-view"), false);
   assert.equal(page.mapCreatedVisible, true);
+  assert.equal(page.mapImage.url, "/assets/cad/map.png");
 });
 
 test("temporary feed errors remain visible and are retried", async () => {

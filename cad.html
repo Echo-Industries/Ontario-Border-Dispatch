@@ -827,6 +827,7 @@
               </div>
             </div>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
+            <div class="legend" role="status">Map positions are not calibrated. Do not rely on marker locations.</div>
             <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
           <aside class="detail" aria-label="Selected unit or call details">
@@ -855,7 +856,6 @@
     let following = false;
     let showUnits = true;
     let showCalls = true;
-    let firstData = true;
     let hasLiveView = false;
     let pickerOpen = false;
     const DEPARTMENT_IDS = ["cbsa", "opp", "fire", "dot"];
@@ -959,7 +959,6 @@
           showError(data.error || "The department could not be selected.", "auth");
           return;
         }
-        firstData = true;
         selected = null;
         showEmptyDetail();
         pickerOpen = false;
@@ -973,7 +972,9 @@
     function startMap() {
       if (map) return;
       map = L.map("map", { crs: L.CRS.Simple, minZoom: -5, maxZoom: 5, zoomControl: true, attributionControl: false, zoomSnap: .25 });
-      map.setView([0, 0], -2);
+      const bounds = [[-2677.5, -2677.5], [2677.5, 2677.5]];
+      L.imageOverlay("/assets/cad/map.png", bounds).addTo(map);
+      map.fitBounds(bounds);
       map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round(event.latlng.lng)} · Z ${Math.round(event.latlng.lat)}`);
       map.on("click", () => { if (following) setFollowing(false); });
       setTimeout(() => map.invalidateSize(), 50);
@@ -1085,12 +1086,6 @@
       renderIncidentQueue(lastCalls);
       updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
       updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
-      if (firstData) {
-        const points = [...lastUnits, ...lastCalls].map(markerPosition);
-        if (points.length > 1) map.fitBounds(points, { padding: [55, 55], maxZoom: 0 });
-        else if (points.length === 1) map.setView(points[0], 0);
-        firstData = false;
-      }
       if (selected?.type === "call") {
         const updatedCall = lastCalls.find((call) => String(call.call_number) === selected.key);
         if (updatedCall) renderCallDetailOnly(updatedCall);

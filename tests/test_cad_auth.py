@@ -72,6 +72,13 @@ class CadAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(image.content_type, "image/gif")
             self.assertTrue((await image.read()).startswith(b"GIF89a"))
 
+    async def test_map_image_route_serves_png(self):
+        async with TestClient(TestServer(cad_server.create_app())) as client:
+            response = await client.get("/assets/cad/map.png")
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.content_type, "image/png")
+            self.assertTrue((await response.content.read(8)).startswith(b"\x89PNG\r\n\x1a\n"))
+
     async def test_sign_in_stores_identity_without_a_department(self):
         settings = {
             "CLIENT_ID": "client",
