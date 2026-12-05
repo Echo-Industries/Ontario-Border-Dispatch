@@ -11,11 +11,13 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const elements = new Map();
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
-      hidden: id === "cadApp", style: {}, textContent: "", innerHTML: "", listeners: {}, disabled: false, children: [],
+      hidden: id === "cadApp", style: {}, textContent: "", innerHTML: "", listeners: {}, disabled: false, children: [], value: "", checked: false,
       addEventListener(type, handler) { this.listeners[type] = handler; }, setAttribute() {},
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       appendChild(item) { this.children.push(item); return item; },
+      querySelector(selector) { return selector === ".no-calls" && this.innerHTML.includes('class="empty-state no-calls"') ? {} : null; },
+      querySelectorAll() { return []; }, reset() {},
     });
     return elements.get(id);
   }
@@ -35,13 +37,26 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const timers = [];
   const intervals = [];
   const requests = [];
+  const markers = [];
   let mapCreatedVisible = false;
-  const map = { setView() {}, fitBounds() {}, on() {}, invalidateSize() {} };
+  const map = { handlers: {}, setView() {}, fitBounds() {}, on(event, handler) { this.handlers[event] = handler; }, invalidateSize() {}, getZoom() { return 0; }, panTo() {}, hasLayer() { return false; }, removeLayer() {} };
   let mapImage;
   const L = {
     CRS: { Simple: {} },
     map() { mapCreatedVisible = !element("cadApp").hidden; return map; },
     imageOverlay(url, bounds) { mapImage = { url, bounds }; return { addTo() {} }; },
+    divIcon(options) { return options; },
+    marker(position, options) {
+      const marker = {
+        position, options, handlers: {},
+        on(event, handler) { this.handlers[event] = handler; },
+        setLatLng(value) { this.position = value; },
+        setIcon(value) { this.options.icon = value; },
+        addTo() {}, getElement() { return null; },
+      };
+      markers.push(marker);
+      return marker;
+    },
   };
   const response = (status, data) => ({ status, ok: status >= 200 && status < 300, json: async () => data });
   const body = createNode();
@@ -51,6 +66,10 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
     L, URLSearchParams, console,
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
+      if (mocks.responses?.[url]) {
+        const reply = typeof mocks.responses[url] === "function" ? mocks.responses[url](options) : mocks.responses[url];
+        return response(reply.status, reply.data);
+      }
       if (url === "/api/cad/live") return response(live.status, live.data);
       if (url === "/api/cad/departments" && mocks.departments) return response(mocks.departments.status, mocks.departments.data);
       if (url === "/api/cad/department" && mocks.selection) return response(mocks.selection.status, mocks.selection.data);
@@ -64,7 +83,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   };
   vm.runInNewContext(script, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { element, body, timers, intervals, requests, mapCreatedVisible, mapImage };
+  return { element, body, timers, intervals, requests, markers, map, mapCreatedVisible, mapImage };
 }
 
 function toastMessages(page) {
@@ -93,6 +112,107 @@ test("authorized feed opens CAD before initializing the map", async () => {
   assert.equal(page.body.classList.contains("gate-view"), false);
   assert.equal(page.mapCreatedVisible, true);
   assert.equal(page.mapImage.url, "/assets/cad/map.png");
+});
+
+test("empty call queue is not rebuilt on each feed refresh", async () => {
+  const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } });
+  const list = page.element("incidentList");
+  list.innerHTML += "<!-- preserved -->";
+  await page.timers[page.timers.length - 1]();
+  assert.match(list.innerHTML, /preserved/);
+});
+
+test("home opens the chooser and does not resume live polling", async () => {
+  const page = await loadPage(
+    { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } },
+    "", "", { departments: { status: 200, data: { departments: ["cbsa"] } } },
+  );
+  await page.element("homeNav").listeners.click();
+  assert.equal(page.element("cadApp").hidden, true);
+  assert.equal(page.element("departmentPicker").hidden, false);
+  await page.timers[page.timers.length - 1]();
+  assert.equal(page.element("cadApp").hidden, true);
+});
+
+test("unit markers select current data and refresh their callsign", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA",
+    units: [{ username: "Officer", callsign: "OLD", team: "Police", vehicle: "Old car", x: 1, z: 2 }], calls: [], updated_at: 1 } };
+  const page = await loadPage(live);
+  live.data.units = [{ username: "Officer", callsign: "NEW", team: "Police", vehicle: "New car", x: 3, z: 4 }];
+  await page.timers[page.timers.length - 1]();
+  page.markers[0].handlers.click();
+  assert.match(page.markers[0].options.icon.html, /NEW/);
+  assert.match(page.element("detailContent").innerHTML, /New car/);
+  assert.deepEqual(Array.from(page.markers[0].position), [-4, 3]);
+});
+
+test("NCIC lookup displays status and switches record categories", async () => {
+  const suspect = { id: "2", username: "Suspect", team: "Civilian", wanted_stars: 0, vehicles: [], postal: "123", street: "Main", building: "" };
+  const record = { id: "CITN0000001", type: "citation", suspect, officer: { username: "Officer", callsign: "" }, department: "cbsa", created_at: "2026-01-01", reason: "Speeding", vehicle: "Car", plate: "ABC", location: "Main" };
+  const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } }, "", [], {
+    responses: { "/api/cad/roster": { status: 200, data: { own_id: "1", players: [suspect] } }, "/api/cad/ncic/2": { status: 200, data: { suspect, status: "clear", records: [record] } } },
+  });
+  await page.element("openNcic").listeners.click();
+  page.element("lookupSuspect").value = "2";
+  await page.element("lookupButton").listeners.click();
+  assert.match(page.element("lookupResult").innerHTML, /CLEAR/);
+  assert.match(page.element("recordHistory").innerHTML, /No records/);
+  page.element("recordTabs").listeners.click({ target: { dataset: { category: "citation" } } });
+  assert.match(page.element("recordHistory").innerHTML, /CITN0000001/);
+  assert.match(page.element("recordHistory").innerHTML, /Speeding/);
+});
+
+test("record form pulls vehicle and plate, requires confirmation, and preserves risk override", async () => {
+  const suspect = { id: "2", username: "Suspect", team: "Civilian", vehicles: [{ name: "Car", plate: "ABC" }] };
+  const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } }, "", [], {
+    responses: { "/api/cad/roster": { status: 200, data: { own_id: "1", players: [suspect] } }, "/api/cad/records": { status: 201, data: { id: "BOLO0000001" } } },
+  });
+  await page.element("openRecord").listeners.click();
+  page.element("recordType").value = "bolo";
+  page.element("recordType").listeners.change();
+  page.element("recordSuspect").value = "2";
+  page.element("recordSuspect").listeners.change();
+  assert.equal(page.element("recordVehicle").value, "Car");
+  assert.equal(page.element("recordPlate").value, "ABC");
+  assert.equal(page.element("vehicleConfirmed").checked, false);
+  page.element("recordReason").value = "armed robbery";
+  page.element("recordReason").listeners.input();
+  assert.equal(page.element("recordRisk").value, "high");
+  page.element("recordRisk").value = "low";
+  page.element("recordRisk").listeners.change();
+  page.element("recordReason").listeners.input();
+  assert.equal(page.element("recordRisk").value, "low");
+  page.element("vehicleConfirmed").checked = true;
+  await page.element("recordForm").listeners.submit({ preventDefault() {} });
+  const post = page.requests.find((item) => item.url === "/api/cad/records");
+  const body = JSON.parse(post.options.body);
+  assert.equal(body.vehicle, "Car");
+  assert.equal(body.plate, "ABC");
+  assert.equal(body.vehicle_confirmed, true);
+  assert.equal(body.risk, "low");
+  assert.match(page.element("recordsStatus").textContent, /BOLO0000001/);
+});
+
+test("map calibration saves two references and moves markers with the resulting transform", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA",
+    units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 25, z: 50 }], calls: [], updated_at: 1 } };
+  const calibration = { x_scale: 2, x_offset: 10, z_scale: -2, z_offset: 20 };
+  const page = await loadPage(live, "", [], {
+    responses: { "/api/cad/map-calibration": (options) => ({ status: 200, data: { calibration: options.method === "POST" ? calibration : null } }) },
+  });
+  page.element("calibrateButton").listeners.click();
+  for (const [id, value] of [["calX1", "-500"], ["calZ1", "-800"], ["calX2", "500"], ["calZ2", "800"]]) page.element(id).value = value;
+  page.element("pickPoint1").listeners.click();
+  page.map.handlers.click({ latlng: { lng: -990, lat: 1620 } });
+  page.element("pickPoint2").listeners.click();
+  page.map.handlers.click({ latlng: { lng: 1010, lat: -1580 } });
+  await page.element("saveCalibration").listeners.click();
+  const post = page.requests.find((item) => item.url === "/api/cad/map-calibration" && item.options.method === "POST");
+  assert.deepEqual(JSON.parse(post.options.body).points, [
+    { x: -500, z: -800, map_x: -990, map_y: 1620 }, { x: 500, z: 800, map_x: 1010, map_y: -1580 },
+  ]);
+  assert.deepEqual(Array.from(page.markers[0].position), [-80, 60]);
+  assert.match(page.element("calibrationWarning").textContent, /calibrated/);
 });
 
 test("temporary feed errors remain visible and are retried", async () => {

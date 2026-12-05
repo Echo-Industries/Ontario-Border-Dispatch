@@ -284,6 +284,31 @@
       font-weight: 600;
     }
     .tool-button:hover { border-color: var(--accent); color: var(--ink); }
+    .button-emoji { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; }
+    .records-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+    .records-button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--surface-raised); color: var(--ink); cursor: pointer; }
+    .records-button:hover { border-color: var(--accent); }
+    .records-overlay { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.8); }
+    .records-panel { width: min(820px, 100%); max-height: 92vh; overflow-y: auto; padding: 22px; border: 1px solid var(--line-bright); border-radius: 14px; background: var(--surface); box-shadow: 0 20px 70px #000; }
+    .records-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .records-heading h2 { margin: 0; font-size: 19px; }
+    .records-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 16px 0; }
+    .records-field { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+    .records-field input, .records-field select, .records-field textarea { width: 100%; padding: 9px; border: 1px solid var(--line-bright); border-radius: 7px; background: var(--surface-raised); color: var(--ink); font: inherit; }
+    .records-field textarea { min-height: 90px; resize: vertical; }
+    .records-field input[type="checkbox"] { width: auto; }
+    .records-help { color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .records-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0; }
+    .records-tabs button[aria-pressed="true"] { border-color: var(--accent); }
+    .record-card { margin: 10px 0; padding: 14px; border: 1px solid var(--line-bright); border-radius: 10px; background: var(--surface-raised); overflow-wrap: anywhere; }
+    .record-card p { margin: 6px 0; color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+    .record-card img { display: block; max-width: 180px; max-height: 180px; margin: 10px 0; border-radius: 8px; }
+    .drop-zone { border: 1px dashed var(--line-bright); padding: 12px; border-radius: 8px; }
+    .records-status { margin-top: 12px; color: var(--amber); font-size: 12px; }
+    .calibration-panel { padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
+    .calibration-panel .records-grid { margin: 8px 0; }
+    .calibration-panel .records-field { min-width: 90px; }
+    .calibration-panel .records-grid { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
     .tool-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); color: #9ab8cc; }
     #map {
       position: relative;
@@ -304,6 +329,7 @@
     .unit-marker {
       position: relative;
       display: grid;
+      width: max-content;
       min-width: 38px;
       height: 28px;
       padding: 0 7px;
@@ -317,6 +343,7 @@
       font-size: 9px;
       font-weight: 700;
       white-space: nowrap;
+      transform: translate(-50%, -50%);
     }
     .unit-marker.selected {
       outline: 2px solid #6b9cb8;
@@ -378,6 +405,11 @@
     }
     .empty-state strong { color: var(--ink); font-family: var(--font-display); font-size: 16px; letter-spacing: .08em; text-transform: uppercase; }
     .empty-state p { max-width: 210px; margin: 6px 0 0; font-family: var(--font-mono); font-size: 10px; line-height: 1.6; }
+    .no-calls-indicator { display: flex; gap: 5px; margin-top: 12px; }
+    .no-calls-indicator i { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); animation: no-calls-wave 1.8s ease-in-out infinite; }
+    .no-calls-indicator i:nth-child(2) { animation-delay: .2s; }
+    .no-calls-indicator i:nth-child(3) { animation-delay: .4s; }
+    @keyframes no-calls-wave { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
     .profile-row {
       position: relative;
       display: flex;
@@ -398,7 +430,7 @@
       object-fit: cover;
       box-shadow: 0 0 16px rgba(0, 0, 0, 0.5);
     }
-    .identity { min-width: 0; }
+    .identity { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
     .identity h2 { overflow-wrap: anywhere; margin: 0; font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--ink); }
     .identity a { color: var(--muted); font-family: var(--font-mono); font-size: 10px; text-decoration-color: var(--dim); text-underline-offset: 3px; }
     .identity a:hover { color: #9ab8cc; }
@@ -753,14 +785,15 @@
 <body>
   <div class="shell">
     <header class="topbar" id="topbar">
-      <a class="brand" href="/cad">
+      <a class="brand" id="homeButton" href="/cad" title="Choose a department">
         <img src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="">
         <span class="brand-copy"><span class="brand-name">Ontario Border Dispatch</span><span class="brand-sub">Computer aided dispatch</span></span>
       </a>
       <div class="top-actions">
         <div class="live-state"><span class="live-dot" id="liveDot"></span><span id="liveText">Awaiting authorization</span></div>
         <div class="user-chip" id="userChip" hidden><img id="discordAvatar" alt=""><span id="discordName"></span></div>
-        <button class="text-button" id="switchDepartment" type="button" hidden title="Choose a different department">Departments</button>
+        <button class="text-button" id="homeNav" type="button" hidden title="Return to department selection"><img class="button-emoji" src="/assets/cad/emojis/13860-house.png" alt=""> Home</button>
+        <button class="text-button" id="switchDepartment" type="button" hidden title="Choose a different department"><img class="button-emoji" src="/assets/cad/emojis/91221-members.png" alt=""> Departments</button>
         <button class="text-button" id="logoutButton" type="button" hidden title="Sign out of the CAD">Sign out</button>
       </div>
     </header>
@@ -812,22 +845,43 @@
             <div class="stat"><strong id="highCount">0</strong><span>Priority 1</span></div>
           </div>
         </div>
+        <div class="records-actions">
+          <button class="records-button" id="openNcic" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> NCIC lookup</button>
+          <button class="records-button" id="openRecord" type="button"><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> New log</button>
+        </div>
         <div class="workspace">
           <aside class="incident-rail" aria-label="Active call queue">
             <div class="rail-heading"><strong>ACTIVE INCIDENTS</strong><span id="incidentCount">0 / 0</span></div>
-            <div class="incident-list" id="incidentList"><div class="empty-state" style="min-height:180px"><strong>NO ACTIVE CALLS</strong></div></div>
+            <div class="incident-list" id="incidentList"><div class="empty-state no-calls" style="min-height:180px"><strong>NO ACTIVE CALLS</strong><span class="no-calls-indicator" aria-hidden="true"><i></i><i></i><i></i></span></div></div>
           </aside>
           <section class="map-column" aria-label="Department map">
             <div class="map-toolbar">
               <div class="map-label"><strong>Field map</strong><span>·</span><span id="mapCoordinates">X 0 · Z 0</span></div>
               <div class="map-controls">
-                <button class="tool-button" id="unitsToggle" type="button" aria-label="Toggle unit markers" aria-pressed="true" title="Show or hide units">U</button>
-                <button class="tool-button" id="callsToggle" type="button" aria-label="Toggle call markers" aria-pressed="true" title="Show or hide calls">C</button>
-                <button class="tool-button" id="recenterButton" type="button" aria-label="Show all units and calls" title="Show all units and calls">⌗</button>
+                <button class="records-button" id="calibrateButton" type="button" title="Calibrate map with two known positions">Calibrate</button>
+                <button class="tool-button" id="unitsToggle" type="button" aria-label="Toggle unit markers" aria-pressed="true" title="Show or hide units"><img class="button-emoji" src="/assets/cad/emojis/91221-members.png" alt=""></button>
+                <button class="tool-button" id="callsToggle" type="button" aria-label="Toggle call markers" aria-pressed="true" title="Show or hide calls"><img class="button-emoji" src="/assets/cad/emojis/56721-map.png" alt=""></button>
+                <button class="tool-button" id="recenterButton" type="button" aria-label="Show all units and calls" title="Show all units and calls"><img class="button-emoji" src="/assets/cad/emojis/962321-maparrow.png" alt=""></button>
               </div>
             </div>
+            <section class="calibration-panel" id="calibrationPanel" hidden aria-label="Map calibration">
+              <p class="records-help">Enter two known in-game X/Z coordinates, then select each matching location on the map. Choose points far apart in both X and Z. Calibration is shared across the CAD.</p>
+              <div class="records-grid">
+                <label class="records-field">Point 1 X <input id="calX1" type="number" step="any"></label>
+                <label class="records-field">Point 1 Z <input id="calZ1" type="number" step="any"></label>
+                <label class="records-field">Point 2 X <input id="calX2" type="number" step="any"></label>
+                <label class="records-field">Point 2 Z <input id="calZ2" type="number" step="any"></label>
+              </div>
+              <div class="records-actions">
+                <button class="records-button" id="pickPoint1" type="button">Pick point 1 on map</button>
+                <button class="records-button" id="pickPoint2" type="button">Pick point 2 on map</button>
+                <button class="records-button" id="saveCalibration" type="button">Save calibration</button>
+                <button class="records-button" id="cancelCalibration" type="button">Cancel</button>
+              </div>
+              <p class="records-status" id="calibrationStatus" role="status"></p>
+            </section>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
-            <div class="legend" role="status">Map positions are not calibrated. Do not rely on marker locations.</div>
+            <div class="legend" id="calibrationWarning" role="status">Map positions are not calibrated. Do not rely on marker locations.</div>
             <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
           <aside class="detail" aria-label="Selected unit or call details">
@@ -836,6 +890,55 @@
               <div class="empty-state"><span class="empty-glyph">+</span><strong>Nothing selected</strong><p>Select a unit or call marker to open its live detail panel.</p></div>
             </div>
           </aside>
+        </div>
+        <div class="records-overlay" id="recordsOverlay" hidden>
+          <section class="records-panel" role="dialog" aria-modal="true" aria-labelledby="recordsTitle">
+            <div class="records-heading"><h2 id="recordsTitle">NCIC lookup</h2><button class="records-button" id="closeRecords" type="button">Close</button></div>
+            <p class="records-help">Records are shared with authorized CAD departments. In-game vehicle information identifies spawned vehicles by owner, not the current driver.</p>
+            <div id="lookupView">
+              <div class="records-grid"><label class="records-field">Suspect <select id="lookupSuspect"><option value="">Select an in-game player</option></select></label></div>
+              <button class="records-button" id="lookupButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> Search NCIC</button>
+              <div id="lookupResult"></div>
+              <div class="records-tabs" id="recordTabs" hidden>
+                <button class="records-button" type="button" data-category="arrest">Arrests</button>
+                <button class="records-button" type="button" data-category="citation">Citations</button>
+                <button class="records-button" type="button" data-category="warrant">Warrants</button>
+                <button class="records-button" type="button" data-category="bolo">BOLOs</button>
+              </div>
+              <div id="recordHistory"></div>
+            </div>
+            <form id="recordForm" hidden>
+              <div class="records-grid">
+                <label class="records-field">Log type <select id="recordType"><option value="arrest">Arrest</option><option value="citation">Citation</option><option value="warrant">Warrant</option><option value="bolo">BOLO</option></select></label>
+                <label class="records-field">Suspect <select id="recordSuspect" required><option value="">Select an in-game player</option></select></label>
+              </div>
+              <div id="arrestFields">
+                <label class="records-field">Charges <textarea id="recordCharges" maxlength="2000"></textarea></label>
+                <div class="records-grid"><label class="records-field">Secondary arresting officer (optional) <select id="secondaryOfficer"><option value="">None</option></select></label></div>
+                <label class="records-field drop-zone" id="mugshotDrop">Optional mugshot — choose or drop one PNG, JPEG or WebP (maximum 2 MB)
+                  <input id="mugshotFile" type="file" accept="image/png,image/jpeg,image/webp">
+                  <span id="mugshotName">No image selected</span>
+                </label>
+              </div>
+              <div id="reasonFields" hidden><label class="records-field">Reason <textarea id="recordReason" maxlength="2000"></textarea></label></div>
+              <div id="vehicleFields" hidden>
+                <div class="records-grid">
+                  <label class="records-field">Spawned vehicle <select id="vehicleChoice"></select></label>
+                  <label class="records-field">Vehicle <input id="recordVehicle" maxlength="128"></label>
+                  <label class="records-field">Plate <input id="recordPlate" maxlength="32"></label>
+                </div>
+                <p class="records-help" id="vehicleHelp"></p>
+                <label class="records-field"><span><input id="vehicleConfirmed" type="checkbox"> I confirm the vehicle information is correct.</span></label>
+              </div>
+              <div class="records-grid">
+                <label class="records-field" id="locationField" hidden>Location <input id="recordLocation" maxlength="256"></label>
+                <label class="records-field" id="riskField" hidden>Suggested risk (adjust if needed) <select id="recordRisk"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
+              </div>
+              <p class="records-help">The date and primary/logging officer are recorded automatically. Risk is a keyword suggestion, not a safety assessment.</p>
+              <button class="records-button" id="saveRecord" type="submit"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> Save log</button>
+            </form>
+            <p class="records-status" id="recordsStatus" role="status" aria-live="polite"></p>
+          </section>
         </div>
       </section>
     </main>
@@ -862,6 +965,18 @@
     let pollTimer;
     let lastUnits = [];
     let lastCalls = [];
+    let recordsGeneration = 0;
+    let roster = null;
+    let lookupData = null;
+    let lookupCategory = "arrest";
+    let chosenMugshot = null;
+    let riskTouched = false;
+    let mapTransform = { x_scale: 1, x_offset: 0, z_scale: -1, z_offset: 0 };
+    let calibrationLoaded = false;
+    let calibrationLoading = false;
+    let calibrationRevision = 0;
+    let pickingPoint = null;
+    let calibrationPoints = [null, null];
     const errors = { auth: "", map: "", feed: "", health: "" };
 
     function setLiveState(state, label) {
@@ -899,6 +1014,7 @@
       if (message && message !== previous) showToast(message, source === "auth" ? "warning" : "error");
     }
     function showGate(message) {
+      closeRecords();
       app.hidden = true;
       gate.style.display = "block";
       document.body.classList.add("gate-view");
@@ -906,6 +1022,7 @@
       byId("logoutButton").hidden = true;
       byId("userChip").hidden = true;
       byId("switchDepartment").hidden = true;
+      byId("homeNav").hidden = true;
       setGateView("signin");
       setLiveState("offline", "Access required");
       showError(message === SIGN_IN_PROMPT ? "" : message, "auth");
@@ -917,6 +1034,9 @@
       if (pickerOpen) clearTimeout(pollTimer);
     }
     async function showDepartmentPicker(message = "") {
+      closeRecords();
+      pickingPoint = null;
+      byId("calibrationPanel").hidden = true;
       app.hidden = true;
       gate.style.display = "block";
       document.body.classList.add("gate-view");
@@ -924,6 +1044,7 @@
       byId("logoutButton").hidden = true;
       byId("userChip").hidden = true;
       byId("switchDepartment").hidden = true;
+      byId("homeNav").hidden = true;
       byId("pickerBack").hidden = !hasLiveView;
       setGateView("picker");
       setLiveState("offline", "Choose department");
@@ -975,22 +1096,31 @@
       const bounds = [[-2677.5, -2677.5], [2677.5, 2677.5]];
       L.imageOverlay("/assets/cad/map.png", bounds).addTo(map);
       map.fitBounds(bounds);
-      map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round(event.latlng.lng)} · Z ${Math.round(event.latlng.lat)}`);
-      map.on("click", () => { if (following) setFollowing(false); });
+      map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round((event.latlng.lng - mapTransform.x_offset) / mapTransform.x_scale)} · Z ${Math.round((event.latlng.lat - mapTransform.z_offset) / mapTransform.z_scale)}`);
+      map.on("click", (event) => {
+        if (pickingPoint !== null) {
+          calibrationPoints[pickingPoint] = { map_x: event.latlng.lng, map_y: event.latlng.lat };
+          byId("calibrationStatus").textContent = `Point ${pickingPoint + 1} marked on map.`;
+          pickingPoint = null;
+        } else if (following) setFollowing(false);
+      });
       setTimeout(() => map.invalidateSize(), 50);
     }
-    function markerPosition(item) { return [item.z, item.x]; }
+    function markerPosition(item) { return [item.z * mapTransform.z_scale + mapTransform.z_offset, item.x * mapTransform.x_scale + mapTransform.x_offset]; }
     function setFollowing(value) {
       following = value;
       byId("followState").textContent = value ? "Following" : (selected ? "Selected" : "No selection");
+      const button = byId("followButton");
+      if (button) button.textContent = value ? "Stop following unit" : "Follow unit";
       if (selected?.type === "unit" && unitMarkers.has(selected.key)) {
         unitMarkers.get(selected.key).getElement()?.querySelector(".unit-marker")?.classList.toggle("selected", value);
       }
     }
     function field(label, value) {
-      return `<div class="field"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value || "Unavailable")}</dd></div>`;
+      return `<div class="field"><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value === null || value === undefined || value === "" ? "Unavailable" : value)}</dd></div>`;
     }
     function selectUnit(unit, marker) {
+      setFollowing(false);
       selected = { type: "unit", key: unit.username };
       setFollowing(true);
       if (marker) map.setView(markerPosition(unit), Math.max(map.getZoom(), 1), { animate: true });
@@ -998,7 +1128,7 @@
     }
     function renderUnitDetail(unit) {
       byId("detailHeading").textContent = "FIELD UNIT";
-      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Vehicle</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div>${field("Unit status", "In service")}</dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. The map will stay centered on this unit until you stop following.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer"><span>Stop following unit</span><span aria-hidden="true">⌖</span></button>`;
+      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div>${field("Unit status", "In service")}</dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer">Stop following unit</button>`;
       byId("followButton").addEventListener("click", () => setFollowing(!following));
       fetch(`/api/cad/unit-profile?username=${encodeURIComponent(unit.username)}`, { credentials: "same-origin" })
         .then((response) => response.ok ? response.json() : null)
@@ -1019,6 +1149,7 @@
       if (byId("selectedZ")) byId("selectedZ").textContent = Math.round(unit.z);
     }
     function selectCall(call, marker) {
+      setFollowing(false);
       selected = { type: "call", key: String(call.call_number) };
       setFollowing(false);
       if (marker) map.setView(markerPosition(call), Math.max(map.getZoom(), 1), { animate: true });
@@ -1026,14 +1157,17 @@
       const priority = String(call.priority || "medium").toLowerCase();
       byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0;color:var(--red)">!</div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>`;
     }
+    function unitIcon(unit) {
+      return L.divIcon({ className: "unit-icon", html: `<div class="unit-marker">${escapeHtml(unit.callsign)}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+    }
     function makeUnitMarker(unit) {
-      const marker = L.marker(markerPosition(unit), { icon: L.divIcon({ className: "unit-icon", html: `<div class="unit-marker">${escapeHtml(unit.callsign)}</div>`, iconSize: [42, 38], iconAnchor: [21, 19] }) });
-      marker.on("click", () => selectUnit(unit, marker));
+      const marker = L.marker(markerPosition(unit), { icon: unitIcon(unit) });
+      marker.on("click", () => selectUnit(marker.cadItem, marker));
       return marker;
     }
     function makeCallMarker(call) {
       const marker = L.marker(markerPosition(call), { icon: L.divIcon({ className: "call-icon", html: `<div class="call-marker"><span>${escapeHtml(call.call_number).slice(-4)}</span></div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) });
-      marker.on("click", () => selectCall(call, marker));
+      marker.on("click", () => selectCall(marker.cadItem, marker));
       return marker;
     }
     function updateMarkers(items, registry, createMarker, visible, kind) {
@@ -1045,20 +1179,30 @@
         const key = String(kind === "unit" ? item.username : item.call_number);
         let marker = registry.get(key);
         if (!marker) { marker = createMarker(item); registry.set(key, marker); }
-        else marker.setLatLng(markerPosition(item));
+        else {
+          marker.setLatLng(markerPosition(item));
+          if (kind === "unit" && marker.cadItem.callsign !== item.callsign) marker.setIcon(unitIcon(item));
+        }
+        marker.cadItem = item;
         if (visible && !map.hasLayer(marker)) marker.addTo(map);
         if (!visible && map.hasLayer(marker)) map.removeLayer(marker);
         if (kind === "unit" && selected?.type === "unit" && selected.key === key) {
+          marker.getElement()?.querySelector(".unit-marker")?.classList.toggle("selected", following);
           if (following) map.panTo(markerPosition(item), { animate: false });
           updateUnitDetail(item);
         }
+      }
+      if (selected?.type === kind && !current.has(selected.key)) {
+        selected = null;
+        following = false;
+        showEmptyDetail();
       }
     }
     function renderIncidentQueue(calls) {
       const list = byId("incidentList");
       byId("incidentCount").textContent = `${calls.length} / ${calls.filter((call) => String(call.priority).toLowerCase() === "high").length} PRI-1`;
       if (!calls.length) {
-        list.innerHTML = '<div class="empty-state" style="min-height:180px"><strong>NO ACTIVE CALLS</strong></div>';
+        if (!list.querySelector(".no-calls")) list.innerHTML = '<div class="empty-state no-calls" style="min-height:180px"><strong>NO ACTIVE CALLS</strong><span class="no-calls-indicator" aria-hidden="true"><i></i><i></i><i></i></span></div>';
         return;
       }
       list.innerHTML = calls.map((call) => {
@@ -1149,6 +1293,7 @@
         showError("", "feed");
         byId("logoutButton").hidden = false;
         byId("switchDepartment").hidden = false;
+        byId("homeNav").hidden = false;
         byId("userChip").hidden = false;
         byId("discordName").textContent = data.user.name;
         if (data.user.avatar) byId("discordAvatar").src = data.user.avatar;
@@ -1157,6 +1302,7 @@
         if (window.L) {
           startMap();
           renderData(data);
+          if (!calibrationLoaded && !calibrationLoading) loadMapCalibration();
         } else {
           showError("Map library could not load. Check the browser network connection and reload.", "map");
         }
@@ -1185,9 +1331,293 @@
     });
     byId("logoutButton").addEventListener("click", () => window.location.assign("/auth/logout"));
     byId("switchDepartment").addEventListener("click", () => showDepartmentPicker());
+    byId("homeNav").addEventListener("click", () => showDepartmentPicker());
+    byId("homeButton").addEventListener("click", (event) => {
+      event.preventDefault();
+      showDepartmentPicker();
+    });
     byId("pickerBack").addEventListener("click", () => {
       pickerOpen = false;
       poll();
+    });
+    async function recordsRequest(url, options = {}) {
+      const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...options });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The records service is unavailable.");
+      return data;
+    }
+    function applyMapCalibration(calibration) {
+      if (calibration) {
+        mapTransform = calibration;
+        byId("calibrationWarning").textContent = "Map calibrated from shared reference points. Verify locations in game.";
+      } else {
+        mapTransform = { x_scale: 1, x_offset: 0, z_scale: -1, z_offset: 0 };
+        byId("calibrationWarning").textContent = "Map positions are not calibrated. Do not rely on marker locations.";
+      }
+      if (map) {
+        updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
+        updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
+      }
+    }
+    async function loadMapCalibration() {
+      calibrationLoading = true;
+      const revision = calibrationRevision;
+      try {
+        const data = await recordsRequest("/api/cad/map-calibration");
+        if (revision !== calibrationRevision) return;
+        applyMapCalibration(data.calibration || null);
+        calibrationLoaded = true;
+        showError("", "map");
+      } catch (error) {
+        showError(error.message || "Map calibration could not be loaded.", "map");
+      } finally {
+        calibrationLoading = false;
+      }
+    }
+    byId("calibrateButton").addEventListener("click", () => {
+      byId("calibrationPanel").hidden = false;
+      calibrationPoints = [null, null];
+      pickingPoint = null;
+      byId("calibrationStatus").textContent = "Enter coordinates and pick both map locations.";
+      setTimeout(() => map.invalidateSize(), 50);
+    });
+    [1, 2].forEach((number) => byId(`pickPoint${number}`).addEventListener("click", () => {
+      pickingPoint = number - 1;
+      byId("calibrationStatus").textContent = `Click the map at point ${number}.`;
+    }));
+    byId("cancelCalibration").addEventListener("click", () => {
+      pickingPoint = null;
+      byId("calibrationPanel").hidden = true;
+      setTimeout(() => map.invalidateSize(), 50);
+    });
+    byId("saveCalibration").addEventListener("click", async () => {
+      const points = [1, 2].map((number) => {
+        const x = byId(`calX${number}`).value;
+        const z = byId(`calZ${number}`).value;
+        return x !== "" && z !== "" && calibrationPoints[number - 1]
+          ? { x: Number(x), z: Number(z), ...calibrationPoints[number - 1] } : null;
+      });
+      if (points.some((point) => point === null)) {
+        byId("calibrationStatus").textContent = "Enter both coordinates and pick both map locations.";
+        return;
+      }
+      byId("saveCalibration").disabled = true;
+      try {
+        const data = await recordsRequest("/api/cad/map-calibration", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points }),
+        });
+        calibrationRevision += 1;
+        setFollowing(false);
+        applyMapCalibration(data.calibration);
+        calibrationLoaded = true;
+        pickingPoint = null;
+        byId("calibrationPanel").hidden = true;
+        showToast("Shared map calibration saved.", "success");
+        setTimeout(() => map.invalidateSize(), 50);
+      } catch (error) {
+        byId("calibrationStatus").textContent = error.message || "Calibration could not be saved.";
+      } finally {
+        byId("saveCalibration").disabled = false;
+      }
+    });
+    function closeRecords() {
+      recordsGeneration += 1;
+      byId("recordsOverlay").hidden = true;
+      byId("lookupResult").innerHTML = "";
+      byId("recordHistory").innerHTML = "";
+      byId("recordTabs").hidden = true;
+      byId("recordsStatus").textContent = "";
+      roster = null;
+      lookupData = null;
+      chosenMugshot = null;
+    }
+    async function openRecords(view) {
+      const generation = ++recordsGeneration;
+      byId("recordsOverlay").hidden = false;
+      byId("lookupView").hidden = view !== "lookup";
+      byId("recordForm").hidden = view !== "new";
+      byId("recordsTitle").textContent = view === "lookup" ? "NCIC lookup" : "New log";
+      byId("recordsStatus").textContent = "Loading in-game players…";
+      byId("lookupResult").innerHTML = "";
+      byId("recordHistory").innerHTML = "";
+      byId("recordTabs").hidden = true;
+      byId("recordForm").reset();
+      chosenMugshot = null;
+      riskTouched = false;
+      byId("mugshotName").textContent = "No image selected";
+      updateRecordFields();
+      try {
+        const data = await recordsRequest("/api/cad/roster");
+        if (generation !== recordsGeneration) return;
+        roster = data;
+        const options = roster.players.map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+        byId("lookupSuspect").innerHTML = `<option value="">Select an in-game player</option>${options}`;
+        byId("recordSuspect").innerHTML = `<option value="">Select an in-game player</option>${options}`;
+        byId("secondaryOfficer").innerHTML = '<option value="">None</option>' + roster.players
+          .filter((player) => player.officer && player.id !== roster.own_id)
+          .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+        byId("recordsStatus").textContent = "";
+        updateVehicleChoices();
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Players could not be loaded.";
+      }
+    }
+    function updateRecordFields() {
+      const type = byId("recordType").value;
+      byId("arrestFields").hidden = type !== "arrest";
+      byId("reasonFields").hidden = type === "arrest";
+      byId("vehicleFields").hidden = !["citation", "bolo"].includes(type);
+      byId("locationField").hidden = type !== "citation";
+      byId("riskField").hidden = !["warrant", "bolo"].includes(type);
+    }
+    function updateVehicleChoices() {
+      const player = roster?.players.find((item) => item.id === byId("recordSuspect").value);
+      const vehicles = player?.vehicles;
+      byId("vehicleChoice").innerHTML = '<option value="">Enter manually</option>' + (vehicles || [])
+        .map((vehicle, index) => `<option value="${index}">${escapeHtml(vehicle.name)}${vehicle.plate ? ` · ${escapeHtml(vehicle.plate)}` : ""}</option>`).join("");
+      byId("vehicleChoice").value = vehicles?.length ? "0" : "";
+      byId("vehicleHelp").textContent = !player ? "Select a suspect first." : vehicles === null ? "Vehicle feed unavailable; enter the vehicle manually." : vehicles.length ? "Confirm or correct the selected spawned vehicle." : "No spawned vehicle found; enter the vehicle manually.";
+      chooseVehicle();
+    }
+    function chooseVehicle() {
+      const player = roster?.players.find((item) => item.id === byId("recordSuspect").value);
+      const index = byId("vehicleChoice").value;
+      const vehicle = index === "" ? null : player?.vehicles?.[Number(index)];
+      byId("recordVehicle").value = vehicle?.name || "";
+      byId("recordPlate").value = vehicle?.plate || "";
+      byId("vehicleConfirmed").checked = false;
+    }
+    function suggestRisk(reason) {
+      if (/\b(gun|weapon|armed|shooting|murder|hostage|stabbing|violent|assault|robbery)\b/i.test(reason)) return "high";
+      if (/\b(parking|noise|minor|non[- ]?emergency)\b/i.test(reason)) return "low";
+      return "medium";
+    }
+    function setMugshot(file) {
+      chosenMugshot = file || null;
+      byId("mugshotName").textContent = file ? file.name : "No image selected";
+    }
+    function readImage(file) {
+      return new Promise((resolve, reject) => {
+        if (!file) return resolve("");
+        if (file.size > 2 * 1024 * 1024) return reject(new Error("Mugshot must be no larger than 2 MB."));
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+        reader.onerror = () => reject(new Error("The mugshot could not be read."));
+        reader.readAsDataURL(file);
+      });
+    }
+    async function submitRecord(event) {
+      event.preventDefault();
+      if (!roster) { byId("recordsStatus").textContent = "Load the in-game roster before submitting."; return; }
+      const generation = recordsGeneration;
+      const type = byId("recordType").value;
+      byId("saveRecord").disabled = true;
+      byId("recordsStatus").textContent = "Saving…";
+      try {
+        const payload = {
+          type, suspect_id: byId("recordSuspect").value,
+          charges: byId("recordCharges").value, secondary_id: byId("secondaryOfficer").value,
+          reason: byId("recordReason").value, vehicle: byId("recordVehicle").value,
+          plate: byId("recordPlate").value, vehicle_confirmed: byId("vehicleConfirmed").checked,
+          location: byId("recordLocation").value, risk: byId("recordRisk").value,
+        };
+        if (type === "arrest") payload.mugshot = await readImage(chosenMugshot);
+        const result = await recordsRequest("/api/cad/records", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        if (generation !== recordsGeneration) return;
+        byId("recordsStatus").textContent = `Saved ${result.id}.`;
+        showToast(`Saved ${result.id}.`, "success");
+        byId("recordForm").reset();
+        chosenMugshot = null;
+        byId("mugshotName").textContent = "No image selected";
+        riskTouched = false;
+        updateRecordFields();
+        updateVehicleChoices();
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "The record could not be saved.";
+      } finally {
+        byId("saveRecord").disabled = false;
+      }
+    }
+    async function lookupSuspect() {
+      const id = byId("lookupSuspect").value;
+      if (!id) { byId("recordsStatus").textContent = "Select an in-game player."; return; }
+      const generation = recordsGeneration;
+      byId("recordsStatus").textContent = "Searching…";
+      lookupData = null;
+      byId("lookupResult").innerHTML = "";
+      byId("recordHistory").innerHTML = "";
+      byId("recordTabs").hidden = true;
+      try {
+        const data = await recordsRequest(`/api/cad/ncic/${encodeURIComponent(id)}`);
+        if (generation !== recordsGeneration || byId("lookupSuspect").value !== id) return;
+        lookupData = data;
+        const suspect = data.suspect;
+        const vehicles = suspect.vehicles === null ? "Vehicle feed unavailable" : suspect.vehicles.length
+          ? suspect.vehicles.map((vehicle) => [vehicle.name, vehicle.plate, vehicle.color, vehicle.texture].filter(Boolean).join(" · ")).join(", ")
+          : "No spawned vehicles";
+        byId("lookupResult").innerHTML = `<div class="record-card"><strong>${escapeHtml(suspect.username)} — ${escapeHtml(data.status.replace("_", " ").toUpperCase())}</strong><p>Clear status reflects wanted stars and open CAD warrants/BOLOs only.</p><dl class="fields">${field("Roblox ID", suspect.id)}${field("Team", suspect.team)}${field("Callsign", suspect.callsign)}${field("Server permission", suspect.permission)}${field("Wanted stars", suspect.wanted_stars ?? "Unavailable")}${field("Position X", suspect.x)}${field("Position Z", suspect.z)}${field("Postal", suspect.postal)}${field("Street", suspect.street)}${field("Building", suspect.building)}${field("Spawned vehicles", vehicles)}</dl><a href="https://www.roblox.com/users/${encodeURIComponent(suspect.id)}/profile" target="_blank" rel="noopener noreferrer">Roblox profile ↗</a></div>`;
+        byId("recordTabs").hidden = false;
+        byId("recordsStatus").textContent = "";
+        renderHistory();
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Lookup failed.";
+      }
+    }
+    function renderHistory() {
+      byId("recordTabs").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.category === lookupCategory)));
+      const records = lookupData.records.filter((record) => record.type === lookupCategory);
+      byId("recordHistory").innerHTML = records.length ? records.map((record) => {
+        const suspect = record.suspect;
+        const snapshotVehicles = suspect.vehicles === null ? "Unavailable" : (suspect.vehicles.map((vehicle) => [vehicle.name, vehicle.plate, vehicle.color].filter(Boolean).join(" · ")).join(", ") || "None");
+        return `<article class="record-card">
+          <strong>${escapeHtml(record.id)}${record.type === "warrant" || record.type === "bolo" ? ` · ${record.active ? "OPEN" : "CLOSED"}` : ""}</strong>
+          <p>Date: ${escapeHtml(record.created_at)}\n${record.type === "arrest" ? "Primary arresting officer" : "Logging officer"}: ${escapeHtml(record.officer.username)}${record.officer.callsign ? ` (${escapeHtml(record.officer.callsign)})` : ""}\nDepartment: ${escapeHtml(record.department)}${record.closed_at ? `\nClosed: ${escapeHtml(record.closed_at)} by ${escapeHtml(record.closed_by)}` : ""}</p>
+          <p>${record.charges ? `Charges: ${escapeHtml(record.charges)}` : `Reason: ${escapeHtml(record.reason)}`}${record.secondary_officer ? `\nSecondary officer: ${escapeHtml(record.secondary_officer.username)}` : ""}${record.risk ? `\nRisk: ${escapeHtml(record.risk)}` : ""}${record.vehicle ? `\nVehicle: ${escapeHtml(record.vehicle)} · Plate: ${escapeHtml(record.plate || "Unavailable")}` : ""}${record.location ? `\nLocation: ${escapeHtml(record.location)}` : ""}</p>
+          <p>At filing: ${escapeHtml(suspect.username)} · Roblox ${escapeHtml(suspect.id)} · ${escapeHtml(suspect.team)}\nWanted stars: ${escapeHtml(suspect.wanted_stars ?? "Unavailable")} · Postal: ${escapeHtml(suspect.postal || "Unavailable")} · Street: ${escapeHtml(suspect.street || "Unavailable")} · Building: ${escapeHtml(suspect.building || "Unavailable")}\nPosition: ${escapeHtml(suspect.x ?? "Unavailable")}, ${escapeHtml(suspect.z ?? "Unavailable")}\nSpawned vehicles: ${escapeHtml(snapshotVehicles)}</p>
+          ${record.has_mugshot ? `<img src="/api/cad/records/${encodeURIComponent(record.id)}/mugshot" alt="Mugshot for ${escapeHtml(suspect.username)}">` : ""}
+          ${record.active ? `<button type="button" class="records-button close-record" data-id="${escapeHtml(record.id)}">Close ${escapeHtml(record.type)}</button>` : ""}
+        </article>`;
+      }).join("") : '<p class="records-help">No records in this category.</p>';
+      byId("recordHistory").querySelectorAll(".close-record").forEach((button) => {
+        button.addEventListener("click", async () => {
+          if (!window.confirm(`Close ${button.dataset.id}?`)) return;
+          button.disabled = true;
+          try {
+            await recordsRequest(`/api/cad/records/${encodeURIComponent(button.dataset.id)}/close`, {
+              method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+            });
+            await lookupSuspect();
+          } catch (error) {
+            byId("recordsStatus").textContent = error.message || "The record could not be closed.";
+            button.disabled = false;
+          }
+        });
+      });
+    }
+    byId("openNcic").addEventListener("click", () => openRecords("lookup"));
+    byId("openRecord").addEventListener("click", () => openRecords("new"));
+    byId("closeRecords").addEventListener("click", closeRecords);
+    byId("lookupButton").addEventListener("click", lookupSuspect);
+    byId("lookupSuspect").addEventListener("change", () => { lookupData = null; byId("lookupResult").innerHTML = ""; byId("recordHistory").innerHTML = ""; byId("recordTabs").hidden = true; });
+    byId("recordType").addEventListener("change", updateRecordFields);
+    byId("recordSuspect").addEventListener("change", updateVehicleChoices);
+    byId("vehicleChoice").addEventListener("change", chooseVehicle);
+    ["recordVehicle", "recordPlate"].forEach((id) => byId(id).addEventListener("input", () => { byId("vehicleConfirmed").checked = false; }));
+    byId("recordReason").addEventListener("input", () => { if (!riskTouched) byId("recordRisk").value = suggestRisk(byId("recordReason").value); });
+    byId("recordRisk").addEventListener("change", () => { riskTouched = true; });
+    byId("mugshotFile").addEventListener("change", () => setMugshot(byId("mugshotFile").files[0]));
+    byId("mugshotDrop").addEventListener("dragover", (event) => event.preventDefault());
+    byId("mugshotDrop").addEventListener("drop", (event) => {
+      event.preventDefault();
+      if (event.dataTransfer.files.length !== 1) { setMugshot(null); byId("recordsStatus").textContent = "Drop exactly one image."; return; }
+      setMugshot(event.dataTransfer.files[0]);
+    });
+    byId("recordForm").addEventListener("submit", submitRecord);
+    byId("recordTabs").addEventListener("click", (event) => {
+      const category = event.target.dataset.category;
+      if (["arrest", "citation", "warrant", "bolo"].includes(category) && lookupData) { lookupCategory = category; renderHistory(); }
     });
     DEPARTMENT_IDS.forEach((id) => byId(`choose-${id}`).addEventListener("click", () => chooseDepartment(id)));
     byId("refreshRate").textContent = "1";
@@ -1239,6 +1669,7 @@
     checkHealth();
     loadHeroPhotos();
     setInterval(checkHealth, 15000);
+    setInterval(() => { if (!app.hidden && !calibrationLoading) loadMapCalibration(); }, 60000);
     fetch("/api/cad/config", { credentials: "same-origin" })
       .then((response) => response.ok ? response.json() : null)
       .then((config) => {

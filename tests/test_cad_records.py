@@ -1,0 +1,210 @@
+import asyncio
+import base64
+import io
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
+
+import bot
+import cad_records
+import cad_server
+
+
+def player(player_id, username, **values):
+    return {
+        "id": player_id, "username": username, "team": "Police", "callsign": "",
+        "wanted_stars": 0, "postal": "123", "street": "Main", "building": "",
+        "vehicles": [], "officer": True, **values,
+    }
+
+
+class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.path = patch.object(cad_server, "CAD_DATA_DIR", Path(self.folder.name))
+        self.path.start()
+        self.addCleanup(self.path.stop)
+        self.players = [
+            player("1", "Officer", callsign="1A"),
+            player("2", "Suspect", team="Civilian", officer=False,
+                   vehicles=[{"name": "Car", "plate": "ABC", "color": "Red", "texture": ""}]),
+            player("3", "Backup"),
+        ]
+        self.roster = {"players": self.players, "own_id": "1"}
+        self.auth = patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "cbsa"}, self.roster, None)
+        ))
+        self.auth.start()
+        self.addCleanup(self.auth.stop)
+        self.client = TestClient(TestServer(cad_server.create_app()))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    async def test_records_persist_ids_lookup_categories_status_and_mugshot(self):
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+        arrest = {"type": "arrest", "suspect_id": "2", "charges": "Theft", "secondary_id": "3",
+                  "mugshot": base64.b64encode(image.getvalue()).decode(), "officer": "spoof"}
+        response = await self.client.post("/api/cad/records", json=arrest)
+        self.assertEqual(response.status, 201)
+        self.assertEqual((await response.json())["id"], "ARST0000001")
+        citation = {"type": "citation", "suspect_id": "2", "reason": "Speeding",
+                    "location": "Main Street", "vehicle": "Car", "plate": "ABC", "vehicle_confirmed": True}
+        bolo = {"type": "bolo", "suspect_id": "2", "reason": "Armed", "risk": "high",
+                "vehicle": "Car", "plate": "ABC", "vehicle_confirmed": True}
+        warrant = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "medium"}
+        for payload, expected in ((citation, "CITN0000001"), (bolo, "BOLO0000001"), (warrant, "WRNT0000001")):
+            response = await self.client.post("/api/cad/records", json=payload)
+            self.assertEqual(response.status, 201)
+            self.assertEqual((await response.json())["id"], expected)
+
+        response = await self.client.get("/api/cad/ncic/2")
+        result = await response.json()
+        self.assertEqual(result["status"], "not_clear")
+        self.assertEqual({record["type"] for record in result["records"]}, {"arrest", "citation", "bolo", "warrant"})
+        saved = next(record for record in result["records"] if record["type"] == "arrest")
+        self.assertEqual(saved["officer"]["username"], "Officer")
+        self.assertEqual(saved["secondary_officer"]["username"], "Backup")
+        self.assertEqual(saved["suspect"]["vehicles"][0]["plate"], "ABC")
+        self.assertTrue(saved["has_mugshot"])
+        mugshot = await self.client.get("/api/cad/records/ARST0000001/mugshot")
+        self.assertEqual(mugshot.content_type, "image/png")
+        self.assertEqual(await mugshot.read(), image.getvalue())
+
+        for record_id in ("BOLO0000001", "WRNT0000001"):
+            response = await self.client.post(f"/api/cad/records/{record_id}/close", json={})
+            self.assertEqual(response.status, 200)
+        self.assertEqual((await (await self.client.get("/api/cad/ncic/2")).json())["status"], "clear")
+        self.players[1]["wanted_stars"] = None
+        self.assertEqual((await (await self.client.get("/api/cad/ncic/2")).json())["status"], "unknown")
+        self.players[1]["wanted_stars"] = 1
+        self.assertEqual((await (await self.client.get("/api/cad/ncic/2")).json())["status"], "not_clear")
+        self.assertEqual(len(cad_records.history(self.folder.name, "2")), 4)
+
+    async def test_validation_auth_and_cross_origin(self):
+        payload = {"type": "citation", "suspect_id": "2", "reason": "Speeding", "location": "Main",
+                   "vehicle": "Car", "plate": "ABC", "vehicle_confirmed": False}
+        self.assertEqual((await self.client.post("/api/cad/records", json=payload)).status, 400)
+        self.assertEqual((await self.client.post("/api/cad/records", json={**payload, "suspect_id": "99"})).status, 400)
+        self.assertEqual((await self.client.post("/api/cad/records", json={**payload, "type": "bolo",
+            "risk": "high", "plate": "", "vehicle_confirmed": True})).status, 400)
+        self.assertEqual((await self.client.post("/api/cad/records", json={"type": "arrest", "suspect_id": "2",
+            "charges": "Theft", "mugshot": base64.b64encode(b"not an image").decode()})).status, 400)
+        self.assertEqual((await self.client.post("/api/cad/records", json={"type": "arrest", "suspect_id": "2",
+            "charges": "Theft", "mugshot": base64.b64encode(b"x" * (cad_records.MAX_IMAGE_BYTES + 1)).decode()})).status, 400)
+        self.assertEqual((await self.client.post("/api/cad/records", json=payload, headers={"Origin": "https://evil.example"})).status, 403)
+        self.auth.stop()
+        response = await self.client.get("/api/cad/roster")
+        self.assertEqual(response.status, 401)
+        self.assertEqual((await self.client.get("/api/cad/records/ARST0000001/mugshot")).status, 401)
+
+    async def test_storage_failure_is_reported_without_success(self):
+        broken_path = Path(self.folder.name) / "not-a-directory"
+        broken_path.write_text("x")
+        payload = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}
+        with patch.object(cad_server, "CAD_DATA_DIR", broken_path):
+            response = await self.client.post("/api/cad/records", json=payload)
+        self.assertEqual(response.status, 503)
+        self.assertIn("not saved", (await response.json())["error"])
+
+    async def test_railway_rejects_storage_outside_volume(self):
+        payload = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}
+        with tempfile.TemporaryDirectory() as mount, patch.dict(os.environ, {
+            "RAILWAY_ENVIRONMENT_ID": "environment", "RAILWAY_VOLUME_MOUNT_PATH": mount,
+        }):
+            self.assertEqual((await self.client.post("/api/cad/records", json=payload)).status, 503)
+            with patch.object(cad_server, "CAD_DATA_DIR", Path(mount) / "cad"):
+                response = await self.client.post("/api/cad/records", json=payload)
+                self.assertEqual(response.status, 201)
+                self.assertTrue((Path(mount) / "cad" / "records.sqlite3").is_file())
+
+    async def test_concurrent_allocations_are_unique_and_persistent(self):
+        payload = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}
+        responses = await asyncio.gather(*(self.client.post("/api/cad/records", json=payload) for _ in range(12)))
+        self.assertTrue(all(response.status == 201 for response in responses))
+        ids = {(await response.json())["id"] for response in responses}
+        self.assertEqual(len(ids), 12)
+        self.assertEqual(len(cad_records.history(self.folder.name, "2")), 12)
+
+    async def test_id_sequence_does_not_exceed_seven_digits(self):
+        with cad_records.connect(self.folder.name) as db:
+            db.execute("INSERT INTO counters(type, next) VALUES (?, ?)", ("warrant", 9999999))
+        payload = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}
+        response = await self.client.post("/api/cad/records", json=payload)
+        self.assertEqual((await response.json())["id"], "WRNT9999999")
+        response = await self.client.post("/api/cad/records", json=payload)
+        self.assertEqual(response.status, 400)
+        self.assertEqual(len(cad_records.history(self.folder.name, "2")), 1)
+
+    async def test_calibration_persists_and_rejects_bad_orientation(self):
+        points = [{"x": -500, "z": -800, "map_x": -1000, "map_y": 1600},
+                  {"x": 500, "z": 800, "map_x": 1000, "map_y": -1600}]
+        response = await self.client.post("/api/cad/map-calibration", json={"points": points})
+        self.assertEqual(response.status, 200)
+        self.assertEqual((await response.json())["calibration"]["x_scale"], 2)
+        saved = await (await self.client.get("/api/cad/map-calibration")).json()
+        self.assertEqual(saved["calibration"]["z_scale"], -2)
+        bad = [points[0], {**points[1], "map_y": 2000}]
+        self.assertEqual((await self.client.post("/api/cad/map-calibration", json={"points": bad})).status, 400)
+        self.assertEqual((await (await self.client.get("/api/cad/map-calibration")).json())["calibration"], saved["calibration"])
+
+
+class CadRosterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_denied_roster_does_not_read_records(self):
+        request = type("Request", (), {"cookies": {}})()
+        with patch.object(cad_server, "SESSION_SECRET", "x" * 32):
+            _, roster, error = await cad_server.records_roster(request)
+        self.assertIsNone(roster)
+        self.assertEqual(error.status, 401)
+
+    async def test_end_to_end_roster_authorization_and_record_write(self):
+        players = [
+            {"Player": "Officer:1", "Team": "Police", "Callsign": "1A", "WantedStars": 0},
+            {"Player": "Suspect:2", "Team": "Civilian", "WantedStars": 2,
+             "Location": {"LocationX": 42, "LocationZ": -50, "PostalCode": "123"}},
+        ]
+        upstream = web.Application()
+        upstream.router.add_post("/api/internal/cad/roster", bot.cad_internal_roster)
+        server = TestServer(upstream)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        with tempfile.TemporaryDirectory() as folder, patch.multiple(
+            bot, CAD_API_KEY="shared-key"
+        ), patch.multiple(
+            cad_server, API_KEY="shared-key",
+            API_URL=str(server.make_url("")).rstrip("/"), SESSION_SECRET="s" * 32,
+            CAD_DATA_DIR=Path(folder), COOKIE_SECURE=False,
+        ), patch.dict(bot.CAD_DEPARTMENTS, {"cbsa": {"label": "CBSA", "role_id": "1"}}), patch.dict(bot._cad_player_snapshot, {"vehicles": [
+            {"Owner": "Suspect", "Name": "Coupe", "Plate": "XYZ", "ColorName": "Red"}
+        ]}), patch.object(bot, "cad_guild_roles", new=AsyncMock(return_value={"1"})) as roles, patch.object(
+            bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, []))
+        ), patch.object(bot, "resolve_linked_player", new=AsyncMock(return_value=players[0])):
+            response = web.Response()
+            cad_server.set_session(response, {"id": "42", "department": "cbsa", "exp": time.time() + 300})
+            async with TestClient(TestServer(cad_server.create_app())) as client:
+                client.session.cookie_jar.update_cookies({"cad_session": response.cookies["cad_session"].value}, response_url=client.make_url("/"))
+                roster_response = await client.get("/api/cad/roster")
+                self.assertEqual(roster_response.status, 200)
+                roster = await roster_response.json()
+                self.assertEqual(roster["own_id"], "1")
+                suspect = roster["players"][1]
+                self.assertEqual((suspect["id"], suspect["x"], suspect["wanted_stars"]), ("2", 42, 2))
+                self.assertEqual(suspect["vehicles"][0]["plate"], "XYZ")
+                record = await client.post("/api/cad/records", json={"type": "warrant", "suspect_id": "2",
+                                                                      "reason": "Wanted", "risk": "high"})
+                self.assertEqual(record.status, 201)
+                result = await (await client.get("/api/cad/ncic/2")).json()
+                self.assertEqual(result["status"], "not_clear")
+                self.assertEqual(result["records"][0]["officer"]["username"], "Officer")
+                roles.return_value = set()
+                self.assertEqual((await client.get("/api/cad/ncic/2")).status, 403)
+                roles.return_value = None
+                self.assertEqual((await client.get("/api/cad/ncic/2")).status, 503)

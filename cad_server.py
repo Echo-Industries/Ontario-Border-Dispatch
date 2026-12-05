@@ -3,15 +3,18 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
+import sqlite3
 import time
 from pathlib import Path
-from urllib.parse import urlencode, quote
+from urllib.parse import urlencode, quote, urlsplit
 
 import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
+import cad_records
 
 load_dotenv()
 
@@ -33,6 +36,8 @@ API_KEY = os.getenv("CAD_API_KEY", "")
 COOKIE_SECURE = os.getenv("CAD_COOKIE_SECURE", "true").strip().lower() not in {"0", "false", "no"}
 PORT = int(os.getenv("CAD_PORT", "8081"))
 SESSION_TTL = 8 * 60 * 60
+CAD_DATA_DIR = Path(os.getenv("CAD_DATA_DIR", "/data/cad"))
+logger = logging.getLogger(__name__)
 
 DISCORD_INVITE_URL = os.getenv("CAD_DISCORD_INVITE_URL", "").strip()
 LOGO_PATHS = {
@@ -113,6 +118,14 @@ async def cad_kp_logo(request):
 
 async def cad_discord_logo(request):
     return web.FileResponse(BASE_DIR / "assets" / "cad" / "emojis" / "72024-discord.gif")
+
+
+async def cad_emoji(request):
+    name = request.match_info["name"]
+    allowed = {"13860-house.png", "91221-members.png", "56721-map.png", "962321-maparrow.png", "87006-pen.png", "45954-zoomglass.png", "401776-book.png"}
+    if name not in allowed:
+        raise web.HTTPNotFound()
+    return web.FileResponse(BASE_DIR / "assets" / "cad" / "emojis" / name)
 
 
 async def cad_map_image(request):
@@ -326,6 +339,138 @@ async def cad_unit_profile(request):
     return await proxy_api(request, "/api/internal/cad/unit-profile", {"discord_id": session["id"], "department": session["department"], "username": request.query.get("username", "")})
 
 
+async def records_roster(request):
+    session, error = department_session(request)
+    if error:
+        return None, None, error
+    try:
+        timeout = aiohttp.ClientTimeout(total=10)
+        async with aiohttp.ClientSession(timeout=timeout) as client:
+            async with client.post(
+                f"{API_URL}/api/internal/cad/roster", headers={"X-CAD-API-Key": API_KEY},
+                json={"discord_id": session["id"], "department": session["department"]},
+            ) as response:
+                data = await response.json(content_type=None)
+                if response.status != 200:
+                    status = 403 if response.status == 403 else 503
+                    message = data.get("error", "CAD authorization failed.") if isinstance(data, dict) else "CAD authorization failed."
+                    return None, None, web.json_response({"error": message}, status=status)
+                if not isinstance(data, dict) or not isinstance(data.get("players"), list) or not data.get("own_id"):
+                    return None, None, web.json_response({"error": "The in-game roster is unavailable."}, status=503)
+                return session, data, None
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        logger.exception("CAD records roster request failed")
+        return None, None, web.json_response({"error": "The in-game roster is unavailable."}, status=503)
+
+
+async def cad_roster(request):
+    _, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    return web.json_response(roster, headers={"Cache-Control": "no-store"})
+
+
+async def cad_ncic(request):
+    _, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    suspect_id = request.match_info["suspect_id"]
+    suspect = next((p for p in roster["players"] if p["id"] == suspect_id), None)
+    if not suspect:
+        return web.json_response({"error": "That player is no longer in game. Refresh the roster."}, status=404)
+    try:
+        records = await asyncio.to_thread(cad_records.history, CAD_DATA_DIR, suspect_id)
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD record lookup failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    active = any(record["active"] for record in records)
+    stars = suspect["wanted_stars"]
+    status = "not_clear" if active or (stars is not None and stars > 0) else ("unknown" if stars is None else "clear")
+    return web.json_response({"suspect": suspect, "status": status, "records": records}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_create_record(request):
+    session, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    if request.content_type != "application/json":
+        return web.json_response({"error": "Records must be submitted as JSON."}, status=415)
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError):
+        return web.json_response({"error": "Invalid record payload."}, status=400)
+    try:
+        record, image, content_type = await asyncio.to_thread(
+            cad_records.prepare_record, payload, roster["players"], roster["own_id"], session["department"]
+        )
+        record_id = await asyncio.to_thread(cad_records.save, CAD_DATA_DIR, record, image, content_type)
+    except cad_records.RecordError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD record save failed")
+        return web.json_response({"error": "Record storage is unavailable. The record was not saved."}, status=503)
+    return web.json_response({"id": record_id}, status=201, headers={"Cache-Control": "no-store"})
+
+
+async def cad_close_record(request):
+    _, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    if request.content_type != "application/json":
+        return web.json_response({"error": "Close requests must be submitted as JSON."}, status=415)
+    officer = next((p for p in roster["players"] if p["id"] == roster["own_id"]), None)
+    if not officer:
+        return web.json_response({"error": "The logging officer is no longer in game."}, status=403)
+    try:
+        closed = await asyncio.to_thread(cad_records.close, CAD_DATA_DIR, request.match_info["record_id"], officer["username"])
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD record close failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    if not closed:
+        return web.json_response({"error": "This record was not found or is already closed."}, status=404)
+    return web.json_response({"closed": True}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_mugshot(request):
+    _, _, error = await records_roster(request)
+    if error is not None:
+        return error
+    try:
+        image = await asyncio.to_thread(cad_records.mugshot, CAD_DATA_DIR, request.match_info["record_id"])
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD mugshot lookup failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    if image is None:
+        return web.json_response({"error": "Mugshot not found."}, status=404)
+    return web.Response(body=image[0], content_type=image[1], headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+async def cad_map_calibration(request):
+    _, _, error = await records_roster(request)
+    if error is not None:
+        return error
+    if request.method == "POST":
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Calibration must be submitted as JSON."}, status=415)
+        try:
+            data = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return web.json_response({"error": "Invalid calibration payload."}, status=400)
+        if not isinstance(data, dict):
+            return web.json_response({"error": "Invalid calibration payload."}, status=400)
+    try:
+        if request.method == "POST":
+            calibration = await asyncio.to_thread(cad_records.save_map_calibration, CAD_DATA_DIR, data.get("points"))
+        else:
+            calibration = await asyncio.to_thread(cad_records.map_calibration, CAD_DATA_DIR)
+    except cad_records.RecordError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD map calibration storage failed")
+        return web.json_response({"error": "Map calibration storage is unavailable."}, status=503)
+    return web.json_response({"calibration": calibration}, headers={"Cache-Control": "no-store"})
+
+
 
 def error_page(code, title, detail):
     code_labels = {
@@ -352,6 +497,12 @@ a{{display:inline-flex;align-items:center;height:42px;padding:0 20px;border-radi
 @web.middleware
 async def cad_error_middleware(request, handler):
     try:
+        if request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path == "/api/cad/map-calibration"):
+            origin = request.headers.get("Origin")
+            if origin:
+                parsed = urlsplit(origin)
+                if parsed.scheme not in {"http", "https"} or parsed.netloc.casefold() != request.host.casefold():
+                    return web.json_response({"error": "Cross-origin record changes are not allowed."}, status=403)
         response = await handler(request)
         if response.status in {403, 404, 500, 503}:
             return response
@@ -365,11 +516,12 @@ async def cad_error_middleware(request, handler):
                 return web.Response(status=404, text=error_page(404, "Dispatch route not found", "The requested CAD system page or route does not exist on this service."), content_type="text/html")
         raise
     except Exception:
+        logger.exception("Unhandled CAD request error")
         return web.Response(status=500, text=error_page(500, "Dispatch system exception", "An unexpected service fault occurred. The dispatch log has recorded the event."), content_type="text/html")
 
 
 def create_app():
-    app = web.Application(middlewares=[cad_error_middleware])
+    app = web.Application(middlewares=[cad_error_middleware], client_max_size=3 * 1024 * 1024)
     app.router.add_get("/", cad_page)
     app.router.add_get("/cad", cad_page)
     app.router.add_get("/health", cad_health)
@@ -377,6 +529,7 @@ def create_app():
     app.router.add_get("/Ontario Border Dispatch Logo.jpg", cad_logo)
     app.router.add_get("/KryptonPeak Logo.png", cad_kp_logo)
     app.router.add_get("/assets/cad/emojis/72024-discord.gif", cad_discord_logo)
+    app.router.add_get("/assets/cad/emojis/{name}", cad_emoji)
     app.router.add_get("/assets/cad/map.png", cad_map_image)
     app.router.add_get("/assets/cad/{department}.png", cad_logo)
     app.router.add_get("/api/cad/backgrounds", cad_backgrounds)
@@ -388,6 +541,13 @@ def create_app():
     app.router.add_post("/api/cad/department", cad_select_department)
     app.router.add_get("/api/cad/live", cad_live)
     app.router.add_get("/api/cad/unit-profile", cad_unit_profile)
+    app.router.add_get("/api/cad/roster", cad_roster)
+    app.router.add_get("/api/cad/ncic/{suspect_id}", cad_ncic)
+    app.router.add_post("/api/cad/records", cad_create_record)
+    app.router.add_post("/api/cad/records/{record_id}/close", cad_close_record)
+    app.router.add_get("/api/cad/records/{record_id}/mugshot", cad_mugshot)
+    app.router.add_get("/api/cad/map-calibration", cad_map_calibration)
+    app.router.add_post("/api/cad/map-calibration", cad_map_calibration)
     return app
 
 

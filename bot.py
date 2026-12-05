@@ -82,6 +82,7 @@ MELONLY_VERIFICATION_API_URL = "https://api.melonly.com/api/v1/verification"
 ERLC_API_URL = "https://api.erlc.gg/v2/server"
 # ER:LC v2 only includes the player list when Players=true is requested.
 ERLC_PLAYERS_URL = f"{ERLC_API_URL}?Players=true"
+ERLC_CAD_PLAYERS_URL = f"{ERLC_API_URL}?Players=true&Vehicles=true"
 ERLC_EMERGENCY_CALLS_URL = f"{ERLC_API_URL}?EmergencyCalls=true&Players=true"
 CAD_DEPARTMENTS = {
     "cbsa": {"label": "Canada Border Services Agency", "role_id": os.getenv("CAD_CBSA_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
@@ -2956,7 +2957,7 @@ async def cad_fetch_live_snapshot():
             else:
                 try:
                     async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
-                        async with session.get(ERLC_PLAYERS_URL, headers={"server-key": ERLC_SERVER_KEY}) as response:
+                        async with session.get(ERLC_CAD_PLAYERS_URL, headers={"server-key": ERLC_SERVER_KEY}) as response:
                             if response.status != 200:
                                 return None
                             data = await response.json(content_type=None)
@@ -2966,7 +2967,11 @@ async def cad_fetch_live_snapshot():
                 if not isinstance(data, dict) or not isinstance(data.get("Players", []), list):
                     return None
                 players = data.get("Players") or []
-                _cad_player_snapshot.update(ts=time.monotonic(), players=players)
+                vehicles = data.get("Vehicles")
+                if not isinstance(vehicles, list):
+                    logger.warning("CAD ER:LC snapshot did not include a vehicle list")
+                    vehicles = None
+                _cad_player_snapshot.update(ts=time.monotonic(), players=players, vehicles=vehicles)
 
     if now - _cad_emergency_snapshot["ts"] >= CAD_PLAYER_CACHE_TTL:
         async with _cad_snapshot_lock:
@@ -3188,10 +3193,15 @@ async def cad_internal_live(request):
             continue
         if not all(math.isfinite(value) for value in (x, z)):
             continue
-        vehicle = player.get("Vehicle") or player.get("VehicleName") or player.get("VehicleType")
-        if isinstance(vehicle, dict):
-            vehicle = vehicle.get("Name") or vehicle.get("name") or vehicle.get("DisplayName")
-        units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": clean_field(vehicle, "Vehicle unavailable", 96), "x": x, "z": z})
+        vehicles = _cad_player_snapshot.get("vehicles")
+        owned = [
+            clean_field(vehicle.get("Name"), "Unnamed vehicle", 96)
+            for vehicle in vehicles or []
+            if isinstance(vehicle, dict)
+            and normalize_player_name(vehicle.get("Owner")) == normalize_player_name(parse_player_name(player))
+        ]
+        vehicle = ", ".join(owned) if owned else ("No spawned vehicle found" if vehicles is not None else "Vehicle feed unavailable")
+        units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": vehicle, "x": x, "z": z})
 
     calls = []
     seen = set()
@@ -3230,23 +3240,90 @@ async def cad_internal_live(request):
     return web.json_response({"department": department, "department_label": CAD_DEPARTMENTS[department]["label"], "units": units, "calls": calls, "updated_at": time.time()}, headers={"Cache-Control": "no-store"})
 
 
-async def cad_internal_authorize_request(payload):
+async def cad_internal_authorize_detailed(payload):
     discord_id = str(payload.get("discord_id") or "")
     department = str(payload.get("department") or "").casefold()
     config = CAD_DEPARTMENTS.get(department)
-    if not discord_id or not config:
-        return None
+    if not discord_id or not config or not config["role_id"].isdecimal():
+        return None, cad_json_error("Invalid CAD authorization payload or department configuration.", 400)
     roles = await cad_guild_roles(discord_id)
-    if roles is None or config["role_id"] not in roles:
-        return None
+    if roles is None:
+        return None, cad_json_error("Discord membership could not be checked.", 503)
+    if config["role_id"] not in roles:
+        return None, cad_json_error("You do not have the required department role.", 403)
     snapshot = await cad_fetch_live_snapshot()
     if snapshot is None:
-        return None
+        return None, cad_json_error("ER:LC is unavailable.", 503)
     players, emergency_calls = snapshot
     own_player = await resolve_linked_player(discord_id, players)
     if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
-        return None
-    return department, own_player, players, emergency_calls
+        return None, cad_json_error("Join your linked account to your department in ER:LC.", 403)
+    return (department, own_player, players, emergency_calls), None
+
+
+async def cad_internal_authorize_request(payload):
+    auth, _ = await cad_internal_authorize_detailed(payload)
+    return auth
+
+
+async def cad_internal_roster(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return cad_json_error("Invalid CAD roster payload.", 400)
+    if not isinstance(payload, dict):
+        return cad_json_error("Invalid CAD roster payload.", 400)
+    auth, error = await cad_internal_authorize_detailed(payload)
+    if error is not None:
+        return error
+    _, own_player, players, _ = auth
+    vehicles = _cad_player_snapshot.get("vehicles")
+    roster = []
+    for player in players:
+        if not isinstance(player, dict):
+            continue
+        username, player_id = parse_player_name(player), parse_player_id(player)
+        if not username or not player_id.isdecimal():
+            continue
+        location = player.get("Location")
+        location = location if isinstance(location, dict) else {}
+        try:
+            x, z = float(location["LocationX"]), float(location["LocationZ"])
+            if not all(math.isfinite(value) for value in (x, z)):
+                x = z = None
+        except (KeyError, TypeError, ValueError):
+            x = z = None
+        stars = player.get("WantedStars")
+        if not isinstance(stars, int) or isinstance(stars, bool) or stars < 0:
+            stars = None
+        owned = None if vehicles is None else [
+            {
+                "name": clean_field(vehicle.get("Name"), "Unnamed vehicle", 96),
+                "plate": clean_field(vehicle.get("Plate"), "", 32),
+                "color": clean_field(vehicle.get("ColorName"), "", 64),
+                "texture": clean_field(vehicle.get("Texture"), "", 96),
+            }
+            for vehicle in vehicles
+            if isinstance(vehicle, dict) and normalize_player_name(vehicle.get("Owner")) == normalize_player_name(username)
+        ]
+        roster.append({
+            "id": player_id,
+            "username": username,
+            "team": clean_field(player.get("Team"), "Unknown", 64),
+            "callsign": clean_field(player.get("Callsign"), "", 64),
+            "wanted_stars": stars,
+            "permission": clean_field(player.get("Permission"), "Unknown", 64),
+            "x": x,
+            "z": z,
+            "postal": clean_field(location.get("PostalCode"), "", 32),
+            "street": clean_field(location.get("StreetName"), "", 128),
+            "building": clean_field(location.get("BuildingNumber"), "", 32),
+            "vehicles": owned,
+            "officer": cad_department_for_player_team(player.get("Team")) in {"cbsa", "opp"},
+        })
+    return web.json_response({"players": roster, "own_id": parse_player_id(own_player)}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_internal_unit_profile(request):
@@ -3291,6 +3368,7 @@ async def start_webhook_server():
     app.router.add_get("/health", lambda request: web.json_response({"status": "ok", "service": "announcer-api"}))
     app.router.add_post("/api/internal/cad/authorize", cad_internal_authorize)
     app.router.add_post("/api/internal/cad/live", cad_internal_live)
+    app.router.add_post("/api/internal/cad/roster", cad_internal_roster)
     app.router.add_post("/api/internal/cad/unit-profile", cad_internal_unit_profile)
     app.router.add_post("/erlc-webhook", handle_erlc_webhook)
 

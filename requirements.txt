@@ -4,3 +4,4 @@ PyNaCl
 gTTS
 aiohttp
 python-dotenv
+Pillow>=11,<13

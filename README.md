@@ -21,6 +21,26 @@ Copy `.env.example` to `.env` for local development. Set `CAD_API_URL=http://127
 
 Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. The live feed re-runs these checks on every refresh, so a removed role ends access on the next refresh. The API returns only units and calls belonging to the selected department.
 
+The Home button returns to department selection without signing out. Unit vehicle details show spawned vehicles matched to their owner; the ER:LC API does not identify which vehicle a player is currently driving.
+
+## CAD records and Railway volume
+
+Attach a new Railway volume to the **CAD website service** at **`/data/cad`**. Set `CAD_DATA_DIR=/data/cad` on that service (this is also the default). The SQLite database, including mugshots and shared map calibration, is stored at `/data/cad/records.sqlite3`. Railway deployments reject record storage outside their attached volume; mount it before creating records. Use one CAD service replica with this volume. Back up the database using SQLite's backup API or while the service is stopped, and restrict access to the volume because it contains records and images.
+
+For local development, set `CAD_DATA_DIR=./data/cad` in `.env`; the repository ignores `data/`. Install the dependencies in `requirements.txt` on both services. Keep the volume and database when redeploying; deleting or replacing them permanently removes the records and ID counters.
+
+The CAD's **NCIC lookup** is an in-game roleplay feature, not a connection to a real NCIC database. It searches players currently in ER:LC and shows their available game data and saved arrest, citation, warrant and BOLO history by Roblox ID. Records are shared across all authorized CAD departments. Every read, write, close and mugshot request rechecks department access and the linked in-game account. A record stores the logging officer, UTC date and a snapshot of the suspect's available in-game details.
+
+Use **New log** to create a record. Citations and BOLOs require confirmation of the entered vehicle; the API lists spawned vehicles by owner and cannot confirm the driver. Arrests accept one optional PNG, JPEG or WebP mugshot, up to 2 MB and 4096 × 4096 pixels. Warrant and BOLO risk levels are keyword suggestions only and can be overridden. IDs are sequential per category (`CITN`, `BOLO`, `WRNT`, or `ARST` followed by seven digits). Warrants and BOLOs remain open until an authorized user closes them in lookup; closure is retained in history.
+
+The lookup reports **not clear** for wanted stars above zero or an open CAD warrant or BOLO, **clear** only when wanted stars are known to be zero and neither is open, and **unknown** when wanted stars are unavailable and no open record exists. It does not represent an official background check or other external records.
+
+## Calibrating the map
+
+The included image matches the official 5355 × 5355 ER:LC summer postal map. [ER:LC documents](https://apidocs.erlc.gg/how-do-i-interpret-the-xyz) X increasing right and Z increasing down; pixel scale is not specified. The CAD corrects the Z direction but keeps the uncalibrated warning until two reference points are saved.
+
+Use **Calibrate** above the map. At two known, well-separated in-game locations, note the unit's X and Z in its CAD detail panel. Enter those coordinates, click **Pick point 1 on map** and click the corresponding location on the image; repeat for point 2, then save. Points must be at least 100 game units apart in both X and Z. The resulting axis-aligned transform is shared through the CAD volume and other open CAD clients refresh it within a minute. Verify several landmarks in game before relying on markers; map images and game layouts can change.
+
 ## CAD Discord OAuth setup
 
 You can use the OAuth2 credentials of the existing main announcer bot's Discord application. OAuth is separate from the bot token: the application Client ID and Client Secret authorize the CAD login, while `MAIN_BOT_TOKEN` remains the announcer bot token.
@@ -43,6 +63,7 @@ Use one value for `CAD_SESSION_SECRET` and a separate value for `CAD_API_KEY`.
 - `CAD_API_URL`: announcer/API service base URL, for example `https://api.example.com`.
 - `CAD_API_KEY`: identical random secret in both the CAD and announcer/API services.
 - `CAD_PORT`: CAD service port, such as `8081` locally.
+- `CAD_DATA_DIR`: directory on the CAD service's Railway volume, normally `/data/cad`.
 - `CAD_COOKIE_SECURE`: `true` for HTTPS; `false` only for local HTTP.
 - `CAD_DISCORD_INVITE_URL`: permanent Discord server invite displayed at the CAD footer.
 - `CAD_CBSA_ROLE_ID`: Canada Border Services Agency role ID.

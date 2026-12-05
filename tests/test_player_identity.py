@@ -1,3 +1,4 @@
+import json
 import time
 import unittest
 from types import SimpleNamespace
@@ -7,6 +8,18 @@ import bot
 
 
 class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cad_units_use_spawned_vehicle_owner(self):
+        players = [{"Player": "Officer:123", "Team": "Police", "Callsign": "1A", "Location": {"LocationX": 1, "LocationZ": 2}}]
+        vehicles = [{"Owner": "officer", "Name": "Police Cruiser", "Plate": "ABC"}, {"Owner": "SomeoneElse", "Name": "Other"}]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_request", new=AsyncMock(return_value=("cbsa", players[0], players, []))
+        ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, []))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": vehicles}
+        ), patch.object(bot.main_bot, "tracked_calls", {}):
+            response = await bot.cad_internal_live(request)
+        self.assertEqual(json.loads(response.text)["units"][0]["vehicle"], "Police Cruiser")
+
     async def test_linked_player_match_ignores_surrounding_whitespace(self):
         member = SimpleNamespace(id=123, name="DiscordUser", display_name="DiscordUser", global_name=None)
         players = [{"Player": " LinkedUser :Unit-12", "Team": "Police", "Callsign": " Unit-12 "}]
