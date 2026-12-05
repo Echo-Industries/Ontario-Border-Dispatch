@@ -35,11 +35,13 @@ Use **New log** to create a record. Citations and BOLOs require confirmation of 
 
 The lookup reports **not clear** for wanted stars above zero or an open CAD warrant or BOLO, **clear** only when wanted stars are known to be zero and neither is open, and **unknown** when wanted stars are unavailable and no open record exists. It does not represent an official background check or other external records.
 
+Fire CAD provides fire and medical reports; DOT CAD provides assistance and maintenance reports. Open **Department reports** to file a report with a location and details or review the latest 100. Reports record the reporting member and UTC timestamp automatically, are stored on the same CAD volume, and are visible only to authorized members of the reporting department. IDs use `FIRE`, `MEDR`, `ASST`, or `MNTN` and a seven-digit sequence. They do not appear in NCIC player histories.
+
 ## Calibrating the map
 
-The included image matches the official 5355 × 5355 ER:LC summer postal map. [ER:LC documents](https://apidocs.erlc.gg/how-do-i-interpret-the-xyz) X increasing right and Z increasing down; pixel scale is not specified. The CAD corrects the Z direction but keeps the uncalibrated warning until two reference points are saved.
+The included image is the 5355 × 5355 ER:LC summer postal map. The CAD automatically uses approximately one image pixel per ER:LC API unit, starting at the image's top-left. This alignment was estimated by comparing the bundled image to [ER:LC Tools' summer map](https://erlc-tools.com/map-api), whose 29,700-pixel image uses 5.5 pixels per API unit and a top-left origin. The [official ER:LC documentation](https://apidocs.erlc.gg/how-do-i-interpret-the-xyz) describes a different, centered origin, so verify locations in game before relying on markers; the automatic alignment has not been validated against a live server.
 
-Use **Calibrate** above the map. At two known, well-separated in-game locations, note the unit's X and Z in its CAD detail panel. Enter those coordinates, click **Pick point 1 on map** and click the corresponding location on the image; repeat for point 2, then save. Points must be at least 100 game units apart in both X and Z. The resulting axis-aligned transform is shared through the CAD volume and other open CAD clients refresh it within a minute. Verify several landmarks in game before relying on markers; map images and game layouts can change.
+Use **Calibrate** above the map to override the automatic alignment. At two known, well-separated in-game locations, note the unit's X and Z in its CAD detail panel. Enter those coordinates, click **Pick point 1 on map** and click the corresponding location on the image; repeat for point 2, then save. Points must be at least 100 game units apart in both X and Z. The resulting axis-aligned transform is shared through the CAD volume and other open CAD clients refresh it within a minute. **Use automatic calibration** deletes the shared override and restores the default. Verify several landmarks in game; map images and game layouts can change.
 
 ## CAD Discord OAuth setup
 

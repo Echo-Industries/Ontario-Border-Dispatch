@@ -62,7 +62,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const body = createNode();
   const context = {
     document: { getElementById: element, createElement: createNode, body },
-    window: { L, location: { search, assign() {} } },
+    window: { L, location: { search, assign() {} }, confirm: () => true },
     L, URLSearchParams, console,
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
@@ -114,6 +114,29 @@ test("authorized feed opens CAD before initializing the map", async () => {
   assert.equal(page.mapImage.url, "/assets/cad/map.png");
 });
 
+test("fire and DOT show department logos and their report workflows", async () => {
+  for (const [department, reportType, label] of [["fire", "medical", "Medical report"], ["dot", "maintenance", "Maintenance report"]]) {
+    const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department, department_label: department, units: [], calls: [], updated_at: 1 } }, "", [], {
+      responses: { "/api/cad/reports": (options) => options.method === "POST"
+        ? { status: 201, data: { id: "TEST0000001" } }
+        : { status: 200, data: { reports: [{ id: "TEST0000001", type: reportType, officer: { username: "Member" }, created_at: "today", location: "Main", details: "<safe>" }] } } },
+    });
+    assert.equal(page.element("departmentLogo").src, `/assets/cad/${department}.png`);
+    assert.equal(page.element("openNcic").hidden, true);
+    assert.equal(page.element("openReports").hidden, false);
+    await page.element("openReports").listeners.click();
+    assert.match(page.element("reportType").innerHTML, new RegExp(label));
+    assert.match(page.element("reportHistory").innerHTML, /&lt;safe&gt;/);
+    page.element("reportType").value = reportType;
+    page.element("reportLocation").value = "Main";
+    page.element("reportDetails").value = "Helped";
+    await page.element("reportForm").listeners.submit({ preventDefault() {} });
+    const post = page.requests.find((item) => item.url === "/api/cad/reports" && item.options.method === "POST");
+    assert.deepEqual(JSON.parse(post.options.body), { type: reportType, location: "Main", details: "Helped" });
+    assert.match(page.element("recordsStatus").textContent, /Saved TEST0000001/);
+  }
+});
+
 test("empty call queue is not rebuilt on each feed refresh", async () => {
   const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } });
   const list = page.element("incidentList");
@@ -143,7 +166,18 @@ test("unit markers select current data and refresh their callsign", async () => 
   page.markers[0].handlers.click();
   assert.match(page.markers[0].options.icon.html, /NEW/);
   assert.match(page.element("detailContent").innerHTML, /New car/);
-  assert.deepEqual(Array.from(page.markers[0].position), [-4, 3]);
+  assert.deepEqual(Array.from(page.markers[0].position), [2673.5, -2674.5]);
+});
+
+test("automatic map alignment plots the screenshot position and reverses map coordinates", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA",
+    units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 2875, z: 3532 }],
+    calls: [{ call_number: 1, x: 0, z: 0 }], updated_at: 1 } };
+  const page = await loadPage(live);
+  assert.deepEqual(Array.from(page.markers[0].position), [-854.5, 197.5]);
+  assert.deepEqual(Array.from(page.markers[1].position), [2677.5, -2677.5]);
+  page.map.handlers.mousemove({ latlng: { lng: 197.5, lat: -854.5 } });
+  assert.equal(page.element("mapCoordinates").textContent, "X 2875 · Z 3532");
 });
 
 test("NCIC lookup displays status and switches record categories", async () => {
@@ -213,6 +247,10 @@ test("map calibration saves two references and moves markers with the resulting 
   ]);
   assert.deepEqual(Array.from(page.markers[0].position), [-80, 60]);
   assert.match(page.element("calibrationWarning").textContent, /calibrated/);
+  await page.element("resetCalibration").listeners.click();
+  assert.equal(page.requests.find((item) => item.url === "/api/cad/map-calibration" && item.options.method === "DELETE").options.method, "DELETE");
+  assert.deepEqual(Array.from(page.markers[0].position), [2627.5, -2652.5]);
+  assert.match(page.element("calibrationWarning").textContent, /Automatic/);
 });
 
 test("temporary feed errors remain visible and are retried", async () => {

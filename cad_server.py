@@ -412,6 +412,33 @@ async def cad_create_record(request):
     return web.json_response({"id": record_id}, status=201, headers={"Cache-Control": "no-store"})
 
 
+async def cad_department_reports(request):
+    session, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    department = session["department"]
+    if department not in cad_records.REPORT_TYPES:
+        return web.json_response({"error": "Department reports are available to fire and DOT members only."}, status=403)
+    if request.method == "POST":
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Reports must be submitted as JSON."}, status=415)
+        try:
+            data = await request.json()
+        except (ValueError, UnicodeDecodeError):
+            return web.json_response({"error": "Invalid report payload."}, status=400)
+    try:
+        if request.method == "POST":
+            report_id = await asyncio.to_thread(cad_records.save_department_report, CAD_DATA_DIR, data, roster["players"], roster["own_id"], department)
+            return web.json_response({"id": report_id}, status=201, headers={"Cache-Control": "no-store"})
+        reports = await asyncio.to_thread(cad_records.department_reports, CAD_DATA_DIR, department)
+        return web.json_response({"reports": reports}, headers={"Cache-Control": "no-store"})
+    except cad_records.RecordError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD department reports storage failed")
+        return web.json_response({"error": "Report storage is unavailable."}, status=503)
+
+
 async def cad_close_record(request):
     _, roster, error = await records_roster(request)
     if error is not None:
@@ -461,6 +488,9 @@ async def cad_map_calibration(request):
     try:
         if request.method == "POST":
             calibration = await asyncio.to_thread(cad_records.save_map_calibration, CAD_DATA_DIR, data.get("points"))
+        elif request.method == "DELETE":
+            await asyncio.to_thread(cad_records.clear_map_calibration, CAD_DATA_DIR)
+            calibration = None
         else:
             calibration = await asyncio.to_thread(cad_records.map_calibration, CAD_DATA_DIR)
     except cad_records.RecordError as exc:
@@ -497,7 +527,7 @@ a{{display:inline-flex;align-items:center;height:42px;padding:0 20px;border-radi
 @web.middleware
 async def cad_error_middleware(request, handler):
     try:
-        if request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path == "/api/cad/map-calibration"):
+        if (request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path in {"/api/cad/map-calibration", "/api/cad/reports"})) or (request.method == "DELETE" and request.path == "/api/cad/map-calibration"):
             origin = request.headers.get("Origin")
             if origin:
                 parsed = urlsplit(origin)
@@ -544,10 +574,13 @@ def create_app():
     app.router.add_get("/api/cad/roster", cad_roster)
     app.router.add_get("/api/cad/ncic/{suspect_id}", cad_ncic)
     app.router.add_post("/api/cad/records", cad_create_record)
+    app.router.add_get("/api/cad/reports", cad_department_reports)
+    app.router.add_post("/api/cad/reports", cad_department_reports)
     app.router.add_post("/api/cad/records/{record_id}/close", cad_close_record)
     app.router.add_get("/api/cad/records/{record_id}/mugshot", cad_mugshot)
     app.router.add_get("/api/cad/map-calibration", cad_map_calibration)
     app.router.add_post("/api/cad/map-calibration", cad_map_calibration)
+    app.router.add_delete("/api/cad/map-calibration", cad_map_calibration)
     return app
 
 

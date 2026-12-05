@@ -13,6 +13,10 @@ from PIL import Image, UnidentifiedImageError
 
 
 PREFIXES = {"citation": "CITN", "bolo": "BOLO", "warrant": "WRNT", "arrest": "ARST"}
+REPORT_TYPES = {
+    "fire": {"fire": "FIRE", "medical": "MEDR"},
+    "dot": {"assistance": "ASST", "maintenance": "MNTN"},
+}
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
 
@@ -112,6 +116,10 @@ def connect(data_dir):
                 image BLOB, image_type TEXT, closed_at TEXT, closed_by TEXT
             );
             CREATE INDEX IF NOT EXISTS records_suspect ON records(suspect_id, created_at);
+            CREATE TABLE IF NOT EXISTS department_reports (
+                id TEXT PRIMARY KEY, department TEXT NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS reports_department ON department_reports(department, created_at);
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         with db:
@@ -165,10 +173,51 @@ def mugshot(data_dir, record_id):
         return db.execute("SELECT image, image_type FROM records WHERE id = ? AND image IS NOT NULL", (record_id,)).fetchone()
 
 
+def save_department_report(data_dir, data, roster, own_id, department):
+    if not isinstance(data, dict):
+        raise RecordError("Invalid report.")
+    kind = data.get("type")
+    if not isinstance(kind, str) or kind not in REPORT_TYPES.get(department, {}):
+        raise RecordError("Choose a valid report type for your department.")
+    officer = next((player for player in roster if player["id"] == str(own_id)), None)
+    if not officer:
+        raise RecordError("The reporting member must be in game. Refresh the player list.")
+    report = {
+        "type": kind, "department": department,
+        "location": required_text(data.get("location"), "Location", 256),
+        "details": required_text(data.get("details"), "Details", 4000),
+        "officer": {"id": officer["id"], "username": officer["username"], "callsign": officer["callsign"]},
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    with connect(data_dir) as db:
+        db.execute("BEGIN IMMEDIATE")
+        counter = f"report:{department}:{kind}"
+        row = db.execute("SELECT next FROM counters WHERE type = ?", (counter,)).fetchone()
+        number = row[0] if row else 1
+        if number > 9999999:
+            raise RecordError(f"No {kind} report IDs remain.")
+        db.execute("INSERT INTO counters(type, next) VALUES (?, ?) ON CONFLICT(type) DO UPDATE SET next = excluded.next", (counter, number + 1))
+        report["id"] = f"{REPORT_TYPES[department][kind]}{number:07d}"
+        db.execute("INSERT INTO department_reports(id,department,created_at,data) VALUES (?,?,?,?)",
+                   (report["id"], department, report["created_at"], json.dumps(report, ensure_ascii=False)))
+    return report["id"]
+
+
+def department_reports(data_dir, department):
+    with connect(data_dir) as db:
+        rows = db.execute("SELECT data FROM department_reports WHERE department = ? ORDER BY created_at DESC, id DESC LIMIT 100", (department,)).fetchall()
+    return [json.loads(row[0]) for row in rows]
+
+
 def map_calibration(data_dir):
     with connect(data_dir) as db:
         row = db.execute("SELECT value FROM settings WHERE key = 'map_calibration'").fetchone()
     return json.loads(row[0]) if row else None
+
+
+def clear_map_calibration(data_dir):
+    with connect(data_dir) as db:
+        db.execute("DELETE FROM settings WHERE key = 'map_calibration'")
 
 
 def save_map_calibration(data_dir, points):

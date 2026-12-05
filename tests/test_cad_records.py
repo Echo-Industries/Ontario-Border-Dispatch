@@ -155,6 +155,31 @@ class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
         bad = [points[0], {**points[1], "map_y": 2000}]
         self.assertEqual((await self.client.post("/api/cad/map-calibration", json={"points": bad})).status, 400)
         self.assertEqual((await (await self.client.get("/api/cad/map-calibration")).json())["calibration"], saved["calibration"])
+        self.assertEqual((await self.client.delete("/api/cad/map-calibration", headers={"Origin": "https://evil.example"})).status, 403)
+        self.assertEqual((await self.client.delete("/api/cad/map-calibration")).status, 200)
+        self.assertIsNone((await (await self.client.get("/api/cad/map-calibration")).json())["calibration"])
+
+    async def test_department_reports_validate_and_are_isolated(self):
+        payload = {"type": "fire", "location": "Main Street", "details": "Fire extinguished"}
+        self.assertEqual((await self.client.post("/api/cad/reports", json=payload)).status, 403)
+        self.auth.stop()
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "fire"}, self.roster, None)
+        )):
+            response = await self.client.post("/api/cad/reports", json=payload)
+            self.assertEqual((await response.json())["id"], "FIRE0000001")
+            self.assertEqual((await self.client.post("/api/cad/reports", json={**payload, "type": "maintenance"})).status, 400)
+            self.assertEqual((await self.client.post("/api/cad/reports", json={**payload, "details": ""})).status, 400)
+            self.assertEqual((await self.client.post("/api/cad/reports", json=payload, headers={"Origin": "https://evil.example"})).status, 403)
+            reports = (await (await self.client.get("/api/cad/reports")).json())["reports"]
+            self.assertEqual(reports[0]["officer"]["username"], "Officer")
+            self.assertEqual(reports[0]["details"], "Fire extinguished")
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "dot"}, self.roster, None)
+        )):
+            self.assertEqual((await (await self.client.get("/api/cad/reports")).json())["reports"], [])
+            response = await self.client.post("/api/cad/reports", json={**payload, "type": "maintenance"})
+            self.assertEqual((await response.json())["id"], "MNTN0000001")
 
 
 class CadRosterTests(unittest.IsolatedAsyncioTestCase):

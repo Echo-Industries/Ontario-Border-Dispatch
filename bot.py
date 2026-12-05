@@ -2375,14 +2375,14 @@ async def handle_enroute_click(interaction: discord.Interaction, tracking_id: st
 
 def cad_department_for_player_team(team: str):
     normalized = str(team or "").strip().lower()
-    if "sheriff" in normalized or "provincial" in normalized:
-        return "opp"
-    if "police" in normalized or "border" in normalized or "law enforcement" in normalized:
-        return "cbsa"
     if any(term in normalized for term in ("fire", "rescue", "ems", "medical", "ambulance")):
         return "fire"
     if "transport" in normalized or normalized in {"mot", "dot"}:
         return "dot"
+    if "sheriff" in normalized or "provincial" in normalized:
+        return "opp"
+    if "police" in normalized or "border" in normalized or "law enforcement" in normalized:
+        return "cbsa"
     return None
 
 
@@ -3175,9 +3175,11 @@ async def cad_internal_live(request):
         payload = await request.json()
     except Exception:
         return cad_json_error("Invalid CAD live-data payload.", 400)
-    auth = await cad_internal_authorize_request(payload)
-    if auth is None:
-        return cad_json_error("CAD authorization failed.", 403)
+    if not isinstance(payload, dict):
+        return cad_json_error("Invalid CAD live-data payload.", 400)
+    auth, error = await cad_internal_authorize_detailed(payload)
+    if error is not None:
+        return error
     department, own_player, players, emergency_calls = auth
 
     units = []
@@ -3221,12 +3223,14 @@ async def cad_internal_live(request):
         if not all(math.isfinite(value) for value in (x, z)):
             continue
         call_department = department_for_player_team(call.get("Department") or call.get("Team") or "")
-        if call_department != department:
+        dispatch_department = "police" if department in {"cbsa", "opp"} else department
+        if call_department != dispatch_department:
             continue
         seen.add(number)
         calls.append({"call_number": number, "priority": classify_call_priority(call, str(call.get("Description") or "")), "caller": clean_field(call.get("Caller"), "Unknown Caller", 256), "location": clean_field(call.get("PositionDescriptor"), "Unknown Location", 256), "details": clean_field(call.get("Description"), "No details provided", 1024), "x": x, "z": z, "created_at": time.time()})
     for tracked in main_bot.tracked_calls.values():
-        if tracked.get("completed") or department not in tracked.get("departments", []) or str(tracked.get("call_number") or "") in seen:
+        dispatch_department = "police" if department in {"cbsa", "opp"} else department
+        if tracked.get("completed") or dispatch_department not in tracked.get("departments", []) or str(tracked.get("call_number") or "") in seen:
             continue
         position = tracked.get("call_position")
         if not isinstance(position, (list, tuple)) or len(position) < 2:

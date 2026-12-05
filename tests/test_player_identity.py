@@ -13,7 +13,7 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
         vehicles = [{"Owner": "officer", "Name": "Police Cruiser", "Plate": "ABC"}, {"Owner": "SomeoneElse", "Name": "Other"}]
         request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={}))
         with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
-            bot, "cad_internal_authorize_request", new=AsyncMock(return_value=("cbsa", players[0], players, []))
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("cbsa", players[0], players, []), None))
         ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, []))), patch.dict(
             bot._cad_player_snapshot, {"vehicles": vehicles}
         ), patch.object(bot.main_bot, "tracked_calls", {}):
@@ -64,9 +64,46 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
     def test_department_role_mapping_covers_all_cad_departments(self):
         self.assertEqual(bot.cad_department_for_player_team("Police"), "cbsa")
         self.assertEqual(bot.cad_department_for_player_team("Sheriff"), "opp")
+        self.assertEqual(bot.cad_department_for_player_team("Ontario Border Fire Service"), "fire")
+        self.assertEqual(bot.cad_department_for_player_team("Ontario Border Department of Transportation"), "dot")
         self.assertEqual(bot.department_for_player_team("Police"), "police")
         self.assertEqual(bot.department_for_player_team("Fire & Rescue"), "fire")
         self.assertEqual(bot.department_for_player_team("Department of Transportation"), "dot")
+
+    async def test_cad_live_routes_department_calls_and_units(self):
+        players = [
+            {"Player": "Fire:1", "Team": "Fire & Rescue", "Location": {"LocationX": 1, "LocationZ": 2}},
+            {"Player": "DOT:2", "Team": "DOT", "Location": {"LocationX": 3, "LocationZ": 4}},
+            {"Player": "Police:3", "Team": "Police", "Location": {"LocationX": 5, "LocationZ": 6}},
+        ]
+        calls = [{"Team": team, "CallNumber": i, "Position": [1, 2]} for i, team in enumerate(["Fire & Rescue", "DOT", "Police"], 1)]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, calls))
+        ), patch.dict(bot._cad_player_snapshot, {"vehicles": []}), patch.object(bot.main_bot, "tracked_calls", {}):
+            for department, player, number in (("fire", players[0], "1"), ("dot", players[1], "2"), ("cbsa", players[2], "3"), ("opp", players[2], "3")):
+                with patch.object(bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=((department, player, players, calls), None))):
+                    result = json.loads((await bot.cad_internal_live(request)).text)
+                self.assertEqual([str(call["call_number"]) for call in result["calls"]], [number])
+                if department != "opp":
+                    self.assertEqual([unit["username"] for unit in result["units"]], [bot.parse_player_name(player)])
+
+    async def test_service_departments_authorize_matching_roles_and_live_teams(self):
+        for department, team in (("fire", "Fire & Rescue"), ("dot", "Department of Transportation")):
+            player = {"Player": "Member:1", "Team": team, "Location": {"LocationX": 12, "LocationZ": 34}}
+            request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": department}))
+            with patch.object(bot, "CAD_API_KEY", "key"), patch.dict(bot.CAD_DEPARTMENTS, {
+                department: {"label": department, "role_id": "123"}
+            }), patch.object(bot, "cad_guild_roles", new=AsyncMock(return_value={"123"})), patch.object(
+                bot, "resolve_linked_player", new=AsyncMock(return_value=player)
+            ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=([player], []))), patch.dict(
+                bot._cad_player_snapshot, {"vehicles": []}
+            ), patch.object(bot.main_bot, "tracked_calls", {}):
+                authorized = await bot.cad_internal_authorize(request)
+                response = await bot.cad_internal_live(request)
+            self.assertEqual(authorized.status, 200)
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.text)["units"][0]["x"], 12)
 
 
 class RtoStrikeTests(unittest.IsolatedAsyncioTestCase):

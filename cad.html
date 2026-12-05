@@ -175,6 +175,8 @@
       text-transform: uppercase;
     }
     .subtitle { margin-top: 3px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; letter-spacing: .06em; }
+    .department-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .department-logo { width: 48px; height: 48px; object-fit: contain; flex: none; }
     .stats {
       position: relative;
       display: flex;
@@ -838,7 +840,7 @@
       </section>
       <section id="cadApp" hidden>
         <div class="page-heading">
-          <div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div>
+          <div class="department-heading"><img class="department-logo" id="departmentLogo" alt="" hidden><div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div></div>
           <div class="stats" aria-label="Live totals">
             <div class="stat"><strong id="unitCount">0</strong><span>Units</span></div>
             <div class="stat"><strong id="callCount">0</strong><span>Open calls</span></div>
@@ -848,6 +850,7 @@
         <div class="records-actions">
           <button class="records-button" id="openNcic" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> NCIC lookup</button>
           <button class="records-button" id="openRecord" type="button"><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> New log</button>
+          <button class="records-button" id="openReports" type="button" hidden>Department reports</button>
         </div>
         <div class="workspace">
           <aside class="incident-rail" aria-label="Active call queue">
@@ -876,12 +879,13 @@
                 <button class="records-button" id="pickPoint1" type="button">Pick point 1 on map</button>
                 <button class="records-button" id="pickPoint2" type="button">Pick point 2 on map</button>
                 <button class="records-button" id="saveCalibration" type="button">Save calibration</button>
+                <button class="records-button" id="resetCalibration" type="button">Use automatic calibration</button>
                 <button class="records-button" id="cancelCalibration" type="button">Cancel</button>
               </div>
               <p class="records-status" id="calibrationStatus" role="status"></p>
             </section>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
-            <div class="legend" id="calibrationWarning" role="status">Map positions are not calibrated. Do not rely on marker locations.</div>
+            <div class="legend" id="calibrationWarning" role="status">Automatic summer map alignment is approximate; verify locations in game.</div>
             <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
           <aside class="detail" aria-label="Selected unit or call details">
@@ -894,7 +898,7 @@
         <div class="records-overlay" id="recordsOverlay" hidden>
           <section class="records-panel" role="dialog" aria-modal="true" aria-labelledby="recordsTitle">
             <div class="records-heading"><h2 id="recordsTitle">NCIC lookup</h2><button class="records-button" id="closeRecords" type="button">Close</button></div>
-            <p class="records-help">Records are shared with authorized CAD departments. In-game vehicle information identifies spawned vehicles by owner, not the current driver.</p>
+            <p class="records-help" id="ncicHelp">Records are shared with authorized CAD departments. In-game vehicle information identifies spawned vehicles by owner, not the current driver.</p>
             <div id="lookupView">
               <div class="records-grid"><label class="records-field">Suspect <select id="lookupSuspect"><option value="">Select an in-game player</option></select></label></div>
               <button class="records-button" id="lookupButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> Search NCIC</button>
@@ -937,6 +941,19 @@
               <p class="records-help">The date and primary/logging officer are recorded automatically. Risk is a keyword suggestion, not a safety assessment.</p>
               <button class="records-button" id="saveRecord" type="submit"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> Save log</button>
             </form>
+            <div id="reportsView" hidden>
+              <p class="records-help">Reports are visible to authorized members of this department. Showing the latest 100 reports.</p>
+              <form id="reportForm">
+                <div class="records-grid">
+                  <label class="records-field">Report type <select id="reportType"></select></label>
+                  <label class="records-field">Location <input id="reportLocation" maxlength="256" required></label>
+                </div>
+                <label class="records-field">Details <textarea id="reportDetails" maxlength="4000" required></textarea></label>
+                <button class="records-button" id="saveReport" type="submit">Save report</button>
+              </form>
+              <h3>Recent reports</h3>
+              <div id="reportHistory"></div>
+            </div>
             <p class="records-status" id="recordsStatus" role="status" aria-live="polite"></p>
           </section>
         </div>
@@ -970,8 +987,10 @@
     let lookupData = null;
     let lookupCategory = "arrest";
     let chosenMugshot = null;
+    let activeDepartment = "";
     let riskTouched = false;
-    let mapTransform = { x_scale: 1, x_offset: 0, z_scale: -1, z_offset: 0 };
+    const automaticMapTransform = { x_scale: 1, x_offset: -2677.5, z_scale: -1, z_offset: 2677.5 };
+    let mapTransform = automaticMapTransform;
     let calibrationLoaded = false;
     let calibrationLoading = false;
     let calibrationRevision = 0;
@@ -1221,6 +1240,14 @@
     function renderData(data) {
       lastUnits = data.units || [];
       lastCalls = data.calls || [];
+      activeDepartment = DEPARTMENT_IDS.includes(data.department) ? data.department : "";
+      const logo = byId("departmentLogo");
+      if (activeDepartment) logo.src = `/assets/cad/${activeDepartment}.png`;
+      logo.hidden = !activeDepartment;
+      const serviceDepartment = ["fire", "dot"].includes(activeDepartment);
+      byId("openNcic").hidden = serviceDepartment;
+      byId("openRecord").hidden = serviceDepartment;
+      byId("openReports").hidden = !serviceDepartment;
       byId("departmentTitle").textContent = `${data.department_label} CAD`;
       byId("departmentEyebrow").textContent = `${data.department_label} operations desk`;
       byId("unitCount").textContent = lastUnits.length;
@@ -1351,8 +1378,8 @@
         mapTransform = calibration;
         byId("calibrationWarning").textContent = "Map calibrated from shared reference points. Verify locations in game.";
       } else {
-        mapTransform = { x_scale: 1, x_offset: 0, z_scale: -1, z_offset: 0 };
-        byId("calibrationWarning").textContent = "Map positions are not calibrated. Do not rely on marker locations.";
+        mapTransform = automaticMapTransform;
+        byId("calibrationWarning").textContent = "Automatic summer map alignment is approximate; verify locations in game.";
       }
       if (map) {
         updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
@@ -1420,6 +1447,25 @@
         byId("saveCalibration").disabled = false;
       }
     });
+    byId("resetCalibration").addEventListener("click", async () => {
+      if (!window.confirm("Remove the shared manual calibration and use the automatic summer map alignment?")) return;
+      byId("resetCalibration").disabled = true;
+      try {
+        await recordsRequest("/api/cad/map-calibration", { method: "DELETE" });
+        calibrationRevision += 1;
+        setFollowing(false);
+        applyMapCalibration(null);
+        calibrationLoaded = true;
+        pickingPoint = null;
+        byId("calibrationPanel").hidden = true;
+        showToast("Automatic map alignment restored.", "success");
+        setTimeout(() => map.invalidateSize(), 50);
+      } catch (error) {
+        byId("calibrationStatus").textContent = error.message || "Calibration could not be reset.";
+      } finally {
+        byId("resetCalibration").disabled = false;
+      }
+    });
     function closeRecords() {
       recordsGeneration += 1;
       byId("recordsOverlay").hidden = true;
@@ -1436,6 +1482,8 @@
       byId("recordsOverlay").hidden = false;
       byId("lookupView").hidden = view !== "lookup";
       byId("recordForm").hidden = view !== "new";
+      byId("reportsView").hidden = true;
+      byId("ncicHelp").hidden = false;
       byId("recordsTitle").textContent = view === "lookup" ? "NCIC lookup" : "New log";
       byId("recordsStatus").textContent = "Loading in-game players…";
       byId("lookupResult").innerHTML = "";
@@ -1460,6 +1508,59 @@
         updateVehicleChoices();
       } catch (error) {
         if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Players could not be loaded.";
+      }
+    }
+    async function loadReports(generation) {
+      const data = await recordsRequest("/api/cad/reports");
+      if (generation !== recordsGeneration) return;
+      byId("reportHistory").innerHTML = data.reports.length ? data.reports.map((report) =>
+        `<article class="record-card"><strong>${escapeHtml(report.id)} · ${escapeHtml(report.type.toUpperCase())}</strong><p>Date: ${escapeHtml(report.created_at)}\nReporting member: ${escapeHtml(report.officer.username)}${report.officer.callsign ? ` (${escapeHtml(report.officer.callsign)})` : ""}\nLocation: ${escapeHtml(report.location)}</p><p>${escapeHtml(report.details)}</p></article>`
+      ).join("") : '<p class="records-help">No reports yet.</p>';
+    }
+    async function openReports() {
+      const generation = ++recordsGeneration;
+      byId("recordsOverlay").hidden = false;
+      byId("lookupView").hidden = true;
+      byId("recordForm").hidden = true;
+      byId("reportsView").hidden = false;
+      byId("ncicHelp").hidden = true;
+      byId("recordsTitle").textContent = "Department reports";
+      byId("reportForm").reset();
+      byId("reportType").innerHTML = activeDepartment === "fire"
+        ? '<option value="fire">Fire report</option><option value="medical">Medical report</option>'
+        : '<option value="assistance">Assistance report</option><option value="maintenance">Maintenance report</option>';
+      byId("reportHistory").innerHTML = "";
+      byId("recordsStatus").textContent = "Loading reports…";
+      try {
+        await loadReports(generation);
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = "";
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Reports could not be loaded.";
+      }
+    }
+    async function submitReport(event) {
+      event.preventDefault();
+      const generation = recordsGeneration;
+      byId("saveReport").disabled = true;
+      byId("recordsStatus").textContent = "Saving…";
+      try {
+        const result = await recordsRequest("/api/cad/reports", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: byId("reportType").value, location: byId("reportLocation").value, details: byId("reportDetails").value }),
+        });
+        if (generation !== recordsGeneration) return;
+        byId("reportForm").reset();
+        byId("recordsStatus").textContent = `Saved ${result.id}.`;
+        showToast(`Saved ${result.id}.`, "success");
+        try {
+          await loadReports(generation);
+        } catch (error) {
+          if (generation === recordsGeneration) byId("recordsStatus").textContent = `Saved ${result.id}, but reports could not be refreshed: ${error.message}`;
+        }
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "The report could not be saved.";
+      } finally {
+        byId("saveReport").disabled = false;
       }
     }
     function updateRecordFields() {
@@ -1598,6 +1699,8 @@
     }
     byId("openNcic").addEventListener("click", () => openRecords("lookup"));
     byId("openRecord").addEventListener("click", () => openRecords("new"));
+    byId("openReports").addEventListener("click", openReports);
+    byId("reportForm").addEventListener("submit", submitReport);
     byId("closeRecords").addEventListener("click", closeRecords);
     byId("lookupButton").addEventListener("click", lookupSuspect);
     byId("lookupSuspect").addEventListener("change", () => { lookupData = null; byId("lookupResult").innerHTML = ""; byId("recordHistory").innerHTML = ""; byId("recordTabs").hidden = true; });
