@@ -4,13 +4,14 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import cad_server
+import bot
 
 
 class FakeResponse:
@@ -63,6 +64,55 @@ def json_request(body):
 
 
 class CadAuthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fire_and_dot_chooser_use_api_configuration_not_website_role_settings(self):
+        upstream = web.Application()
+        upstream.router.add_post("/api/internal/cad/authorize", bot.cad_internal_authorize)
+        server = TestServer(upstream)
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        website_departments = {
+            "fire": {"role_id": "", "label": "Fire"},
+            "dot": {"role_id": "", "label": "DOT"},
+        }
+        bot_departments = {
+            "fire": {"role_id": "3", "label": "Fire"},
+            "dot": {"role_id": "4", "label": "DOT"},
+        }
+        with patch.multiple(cad_server, API_URL=str(server.make_url("")).rstrip("/"), API_KEY="key"), patch.object(
+            cad_server, "DEPARTMENTS", website_departments
+        ), patch.object(cad_server, "session_payload", return_value={"id": "42", "exp": time.time() + 300}), patch.multiple(
+            bot, CAD_API_KEY="key", CAD_DEPARTMENTS=bot_departments
+        ), patch.dict(bot._links, {"42": "Member"}), patch.object(bot, "cad_guild_roles", new=AsyncMock(return_value={"3", "4"})) as roles, patch.object(
+            bot, "cad_fetch_live_snapshot", new=AsyncMock()
+        ) as snapshot:
+            for department, team in (("fire", "Fire & Rescue"), ("dot", "Department of Transportation")):
+                player = {"Player": "Member:1", "Team": team}
+                snapshot.return_value = ([player], [])
+                response = await cad_server.cad_departments(SimpleNamespace())
+                self.assertEqual(json.loads(response.text)["departments"], [department])
+                with patch.object(cad_server, "set_session"):
+                    selected = await cad_server.cad_select_department(json_request({"department": department}))
+                self.assertEqual(selected.status, 200)
+                roles.return_value = set()
+                response = await cad_server.cad_departments(SimpleNamespace())
+                self.assertEqual(json.loads(response.text)["departments"], [])
+                denied = await cad_server.cad_select_department(json_request({"department": department}))
+                self.assertEqual(denied.status, 403)
+                roles.return_value = {"3", "4"}
+
+    async def test_unconfigured_department_is_reported_without_hiding_other_choices(self):
+        departments = {"fire": {"role_id": "", "label": "Fire"}, "dot": {"role_id": "", "label": "DOT"}}
+        decisions = {"fire": (503, {"code": "department_unconfigured", "error": "Fire CAD role is not configured."}),
+                     "dot": (200, {"authorized": True})}
+        with patch.object(cad_server, "DEPARTMENTS", departments), patch.object(
+            cad_server, "session_payload", return_value={"id": "42"}
+        ), patch.object(cad_server.aiohttp, "ClientSession", side_effect=lambda **kwargs: DepartmentSession(decisions)):
+            response = await cad_server.cad_departments(SimpleNamespace())
+        self.assertEqual(response.status, 200)
+        data = json.loads(response.text)
+        self.assertEqual(data["departments"], ["dot"])
+        self.assertEqual(data["unconfigured"], ["fire"])
+
     async def test_sign_in_discord_logo_is_served(self):
         async with TestClient(TestServer(cad_server.create_app())) as client:
             page = await client.get("/cad")

@@ -12,16 +12,16 @@ Open `/cad` and sign in with Discord. The portal then lists only the departments
 - `CAD_GUILD_ID` set to the Ontario Border Dispatch Discord guild ID.
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `DISCORD_REDIRECT_URI` set for that OAuth application.
 - `CAD_SESSION_SECRET` set to a random secret of at least 32 characters.
-- `CAD_POLICE_ROLE_ID`, `CAD_FIRE_ROLE_ID`, and `CAD_DOT_ROLE_ID` set to the matching Discord role IDs.
+- `CAD_CBSA_ROLE_ID`, `CAD_OPP_ROLE_ID`, `CAD_FIRE_ROLE_ID`, and `CAD_DOT_ROLE_ID` set to the matching Discord role IDs on the API bot service.
 - `ERLC_SERVER_KEY` and at least one linked Roblox account through `/link`.
 
 Run the API bot normally and run the separate CAD website with `python cad_server.py` on a second Railway service or process. Set `CAD_API_URL` to the API website, `DISCORD_REDIRECT_URI` to `https://cad-domain.example/auth/discord/callback`, and keep `CAD_API_KEY` identical on both services. The callback must use the same public host as the CAD page so the browser can return the sign-in cookies.
 
 Copy `.env.example` to `.env` for local development. Set `CAD_API_URL=http://127.0.0.1:8080`, `CAD_PORT=8081`, and `CAD_COOKIE_SECURE=false` for local HTTP. Production HTTPS should keep the cookie secure setting enabled.
 
-Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. The live feed re-runs these checks on every refresh, so a removed role ends access on the next refresh. The API returns only units and calls belonging to the selected department.
+Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The API bot service owns the role configuration; the CAD website does not need its own copy of the role IDs. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. If a role ID is missing or invalid on the API service, the chooser identifies the unconfigured department; set its role ID and restart the API service. The live feed re-runs these checks on every refresh, so a removed role ends access on the next refresh. The API returns only units and calls belonging to the selected department.
 
-The Home button returns to department selection without signing out. Unit vehicle details show spawned vehicles matched to their owner; the ER:LC API does not identify which vehicle a player is currently driving.
+The Home button returns to department selection without signing out. Unit markers and the follow camera glide between reported positions over one second; movement is interpolated and is not an exact live trajectory. Unit vehicle details show spawned vehicles matched to their owner; the ER:LC API does not identify which vehicle a player is currently driving.
 
 ## CAD records and Railway volume
 
@@ -36,6 +36,8 @@ Use **New log** to create a record. Citations and BOLOs require confirmation of 
 The lookup reports **not clear** for wanted stars above zero or an open CAD warrant or BOLO, **clear** only when wanted stars are known to be zero and neither is open, and **unknown** when wanted stars are unavailable and no open record exists. It does not represent an official background check or other external records.
 
 Fire CAD provides fire and medical reports; DOT CAD provides assistance and maintenance reports. Open **Department reports** to file a report with a location and details or review the latest 100. Reports record the reporting member and UTC timestamp automatically, are stored on the same CAD volume, and are visible only to authorized members of the reporting department. IDs use `FIRE`, `MEDR`, `ASST`, or `MNTN` and a seven-digit sequence. They do not appear in NCIC player histories.
+
+Select an active unit on the map and choose **View written logs** to see records they filed as primary/logging officer, matched by Roblox ID rather than username. Shared NCIC records are visible across authorized departments; fire and DOT reports appear only within their respective departments. Secondary-officer assignments do not count as authored logs.
 
 ## Calibrating the map
 

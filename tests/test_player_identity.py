@@ -105,6 +105,22 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(json.loads(response.text)["units"][0]["x"], 12)
 
+    async def test_service_department_requires_configured_role_and_matching_team(self):
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire"}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.dict(bot.CAD_DEPARTMENTS, {
+            "fire": {"label": "Fire", "role_id": ""}
+        }):
+            response = await bot.cad_internal_authorize(request)
+            self.assertEqual(response.status, 503)
+            self.assertEqual(json.loads(response.text)["code"], "department_unconfigured")
+        player = {"Player": "Member:1", "Team": "DOT"}
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.dict(bot.CAD_DEPARTMENTS, {
+            "fire": {"label": "Fire", "role_id": "3"}
+        }), patch.object(bot, "cad_guild_roles", new=AsyncMock(return_value={"3"})), patch.object(
+            bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=([player], []))
+        ), patch.object(bot, "resolve_linked_player", new=AsyncMock(return_value=player)):
+            self.assertEqual((await bot.cad_internal_authorize(request)).status, 403)
+
 
 class RtoStrikeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

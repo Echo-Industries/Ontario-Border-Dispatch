@@ -48,10 +48,10 @@ LOGO_PATHS = {
     "dot": BASE_DIR / os.getenv("CAD_DOT_LOGO", "Ontario Border Department of Transportation.png"),
 }
 DEPARTMENTS = {
-    "cbsa": {"label": "Canada Border Services Agency", "role_id": os.getenv("CAD_CBSA_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
-    "opp": {"label": "Ontario Provincial Patrol", "role_id": os.getenv("CAD_OPP_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
-    "fire": {"label": "Ontario Border Fire Service", "role_id": os.getenv("CAD_FIRE_ROLE_ID", "")},
-    "dot": {"label": "Ontario Border Department of Transportation", "role_id": os.getenv("CAD_DOT_ROLE_ID", "")},
+    "cbsa": {"label": "Canada Border Services Agency"},
+    "opp": {"label": "Ontario Provincial Patrol"},
+    "fire": {"label": "Ontario Border Fire Service"},
+    "dot": {"label": "Ontario Border Department of Transportation"},
 }
 
 
@@ -130,6 +130,12 @@ async def cad_emoji(request):
 
 async def cad_map_image(request):
     return web.FileResponse(BASE_DIR / "assets" / "cad" / "map.png")
+
+async def cad_navigation_asset(request):
+    name = request.match_info["name"]
+    if name not in {"navigation.js", "roads-summer.json"}:
+        raise web.HTTPNotFound()
+    return web.FileResponse(BASE_DIR / "assets" / "cad" / name)
 
 
 def background_names():
@@ -234,31 +240,31 @@ async def cad_authorize_department(discord_id, department):
             return response.status, await response.json(content_type=None)
 
 
-def assignable_departments():
-    return [name for name, config in DEPARTMENTS.items() if config["role_id"].isdecimal()]
-
-
 async def cad_departments(request):
     session = session_payload(request)
     if not session or not session.get("id"):
         return web.json_response({"error": "Sign in with Discord to access the CAD."}, status=401, headers={"Cache-Control": "no-store"})
-    names = assignable_departments()
+    names = list(DEPARTMENTS)
     try:
         results = await asyncio.gather(*(cad_authorize_department(session["id"], name) for name in names))
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return web.json_response({"error": "CAD authorization service is unavailable."}, status=503, headers={"Cache-Control": "no-store"})
-    if any(status not in (200, 403) for status, _ in results):
+    def unconfigured(status, data):
+        return status == 503 and isinstance(data, dict) and data.get("code") == "department_unconfigured"
+
+    if any(status not in (200, 403) and not unconfigured(status, data) for status, data in results):
         message = next(
             (
                 data.get("error")
                 for status, data in results
-                if status not in (200, 403) and isinstance(data, dict) and data.get("error")
+                if status not in (200, 403) and not unconfigured(status, data) and isinstance(data, dict) and data.get("error")
             ),
             "CAD authorization could not be checked. Try again shortly.",
         )
         return web.json_response({"error": message}, status=503, headers={"Cache-Control": "no-store"})
     allowed = [name for name, (status, _) in zip(names, results) if status == 200]
-    return web.json_response({"departments": allowed}, headers={"Cache-Control": "no-store"})
+    missing = [name for name, (status, data) in zip(names, results) if unconfigured(status, data)]
+    return web.json_response({"departments": allowed, "unconfigured": missing}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_select_department(request):
@@ -270,7 +276,7 @@ async def cad_select_department(request):
     except (ValueError, TypeError):
         payload = {}
     department = str(payload.get("department") or "").casefold() if isinstance(payload, dict) else ""
-    if department not in assignable_departments():
+    if department not in DEPARTMENTS:
         return web.json_response({"error": "Choose a valid department."}, status=400, headers={"Cache-Control": "no-store"})
     try:
         status, data = await cad_authorize_department(session["id"], department)
@@ -368,6 +374,26 @@ async def cad_roster(request):
     if error is not None:
         return error
     return web.json_response(roster, headers={"Cache-Control": "no-store"})
+
+
+async def cad_unit_logs(request):
+    session, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    username = request.query.get("username", "").strip().casefold()
+    if not username:
+        return web.json_response({"error": "Choose a unit."}, status=400, headers={"Cache-Control": "no-store"})
+    unit = next((player for player in roster["players"]
+                 if player["username"].strip().casefold() == username
+                 and player.get("cad_department") == session["department"]), None)
+    if not unit:
+        return web.json_response({"error": "That unit is no longer active in this department."}, status=404, headers={"Cache-Control": "no-store"})
+    try:
+        records = await asyncio.to_thread(cad_records.author_history, CAD_DATA_DIR, unit["id"], session["department"])
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD unit log lookup failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503, headers={"Cache-Control": "no-store"})
+    return web.json_response({"unit": unit["username"], "records": records}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_ncic(request):
@@ -561,6 +587,7 @@ def create_app():
     app.router.add_get("/assets/cad/emojis/72024-discord.gif", cad_discord_logo)
     app.router.add_get("/assets/cad/emojis/{name}", cad_emoji)
     app.router.add_get("/assets/cad/map.png", cad_map_image)
+    app.router.add_get("/assets/cad/navigation/{name}", cad_navigation_asset)
     app.router.add_get("/assets/cad/{department}.png", cad_logo)
     app.router.add_get("/api/cad/backgrounds", cad_backgrounds)
     app.router.add_get("/assets/cad/backgrounds/{name}", cad_background_image)
@@ -571,6 +598,7 @@ def create_app():
     app.router.add_post("/api/cad/department", cad_select_department)
     app.router.add_get("/api/cad/live", cad_live)
     app.router.add_get("/api/cad/unit-profile", cad_unit_profile)
+    app.router.add_get("/api/cad/unit-logs", cad_unit_logs)
     app.router.add_get("/api/cad/roster", cad_roster)
     app.router.add_get("/api/cad/ncic/{suspect_id}", cad_ncic)
     app.router.add_post("/api/cad/records", cad_create_record)

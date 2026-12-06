@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import json
 import os
 import tempfile
 import time
@@ -21,7 +22,7 @@ def player(player_id, username, **values):
     return {
         "id": player_id, "username": username, "team": "Police", "callsign": "",
         "wanted_stars": 0, "postal": "123", "street": "Main", "building": "",
-        "vehicles": [], "officer": True, **values,
+        "vehicles": [], "officer": True, "cad_department": "cbsa", **values,
     }
 
 
@@ -34,7 +35,7 @@ class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.path.stop)
         self.players = [
             player("1", "Officer", callsign="1A"),
-            player("2", "Suspect", team="Civilian", officer=False,
+            player("2", "Suspect", team="Civilian", officer=False, cad_department=None,
                    vehicles=[{"name": "Car", "plate": "ABC", "color": "Red", "texture": ""}]),
             player("3", "Backup"),
         ]
@@ -181,6 +182,45 @@ class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.post("/api/cad/reports", json={**payload, "type": "maintenance"})
             self.assertEqual((await response.json())["id"], "MNTN0000001")
 
+    async def test_unit_written_logs_use_stable_id_and_restrict_department_reports(self):
+        warrant = {"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}
+        self.assertEqual((await self.client.post("/api/cad/records", json=warrant)).status, 201)
+        other = cad_records.prepare_record(warrant, self.players, "3", "opp")[0]
+        cad_records.save(self.folder.name, other, None, None)
+        report = {"type": "fire", "location": "Main", "details": "Fire response"}
+        cad_records.save_department_report(self.folder.name, report, self.players, "1", "fire")
+        cad_records.save_department_report(self.folder.name, {**report, "type": "maintenance"}, self.players, "1", "dot")
+        with cad_records.connect(self.folder.name) as db:
+            data = {"type": "fire", "location": "Main", "details": "Earlier", "officer": {"id": "1", "username": "OldName", "callsign": ""}, "created_at": "2020-01-01", "department": "fire"}
+            db.executemany("INSERT INTO department_reports(id,department,created_at,data) VALUES (?,?,?,?)", [
+                (f"OLD{i:07}", "fire", data["created_at"], json.dumps({**data, "id": f"OLD{i:07}"})) for i in range(101)
+            ])
+        self.players[0]["username"] = "NewName"
+        response = await self.client.get("/api/cad/unit-logs?username=newname")
+        result = await response.json()
+        self.assertEqual([entry["id"] for entry in result["records"]], ["WRNT0000001"])
+        self.assertEqual((await self.client.get("/api/cad/unit-logs?username=Suspect")).status, 404)
+        self.assertEqual((await self.client.get("/api/cad/unit-logs?username=")).status, 400)
+        self.players[0]["cad_department"] = "fire"
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "fire"}, self.roster, None)
+        )):
+            result = await (await self.client.get("/api/cad/unit-logs?username=NewName")).json()
+            ids = {entry["id"] for entry in result["records"]}
+            self.assertEqual(len(ids), 103)
+            self.assertIn("FIRE0000001", ids)
+            self.assertIn("OLD0000000", ids)
+            self.assertNotIn("MNTN0000001", ids)
+            self.assertNotIn("WRNT0000002", ids)
+        self.players[0]["cad_department"] = "dot"
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "dot"}, self.roster, None)
+        )):
+            result = await (await self.client.get("/api/cad/unit-logs?username=NewName")).json()
+            self.assertEqual({entry["id"] for entry in result["records"]}, {"WRNT0000001", "MNTN0000001"})
+        self.auth.stop()
+        self.assertEqual((await self.client.get("/api/cad/unit-logs?username=NewName")).status, 401)
+
 
 class CadRosterTests(unittest.IsolatedAsyncioTestCase):
     async def test_denied_roster_does_not_read_records(self):
@@ -220,16 +260,20 @@ class CadRosterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(roster_response.status, 200)
                 roster = await roster_response.json()
                 self.assertEqual(roster["own_id"], "1")
+                self.assertEqual(roster["players"][0]["cad_department"], "cbsa")
                 suspect = roster["players"][1]
                 self.assertEqual((suspect["id"], suspect["x"], suspect["wanted_stars"]), ("2", 42, 2))
                 self.assertEqual(suspect["vehicles"][0]["plate"], "XYZ")
                 record = await client.post("/api/cad/records", json={"type": "warrant", "suspect_id": "2",
                                                                       "reason": "Wanted", "risk": "high"})
                 self.assertEqual(record.status, 201)
+                logs = await (await client.get("/api/cad/unit-logs?username=Officer")).json()
+                self.assertEqual([entry["id"] for entry in logs["records"]], ["WRNT0000001"])
                 result = await (await client.get("/api/cad/ncic/2")).json()
                 self.assertEqual(result["status"], "not_clear")
                 self.assertEqual(result["records"][0]["officer"]["username"], "Officer")
                 roles.return_value = set()
                 self.assertEqual((await client.get("/api/cad/ncic/2")).status, 403)
+                self.assertEqual((await client.get("/api/cad/unit-logs?username=Officer")).status, 403)
                 roles.return_value = None
                 self.assertEqual((await client.get("/api/cad/ncic/2")).status, 503)

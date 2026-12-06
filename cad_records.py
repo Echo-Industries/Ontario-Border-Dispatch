@@ -159,6 +159,27 @@ def history(data_dir, suspect_id):
     ]
 
 
+def author_history(data_dir, officer_id, department):
+    with connect(data_dir) as db:
+        rows = db.execute(
+            "SELECT id, active, data, image IS NOT NULL, closed_at, closed_by FROM records "
+            "WHERE CAST(json_extract(data, '$.officer.id') AS TEXT) = ?",
+            (officer_id,),
+        ).fetchall()
+        reports = db.execute(
+            "SELECT data FROM department_reports WHERE department = ? "
+            "AND CAST(json_extract(data, '$.officer.id') AS TEXT) = ?",
+            (department, officer_id),
+        ).fetchall()
+    records = [
+        {**json.loads(data), "id": record_id, "active": bool(active), "has_mugshot": bool(has_image),
+         "closed_at": closed_at, "closed_by": closed_by}
+        for record_id, active, data, has_image, closed_at, closed_by in rows
+    ]
+    records.extend(json.loads(row[0]) for row in reports)
+    return sorted(records, key=lambda record: (record["created_at"], record["id"]), reverse=True)
+
+
 def close(data_dir, record_id, officer):
     with connect(data_dir) as db:
         result = db.execute(
