@@ -350,6 +350,16 @@
       0%, 100% { box-shadow: inset 0 0 0 0 transparent; }
       25%, 65% { box-shadow: inset 0 0 0 8px #f4d43f, inset 0 0 45px #f4d43f; }
     }
+    .gps-route { stroke-dasharray: 14 12; filter: drop-shadow(0 0 4px rgba(255, 223, 0, .85)) drop-shadow(0 0 10px rgba(255, 190, 0, .45)); animation: gps-flow 1s linear infinite, gps-draw .9s ease-out; }
+    @keyframes gps-flow { to { stroke-dashoffset: -26; } }
+    @keyframes gps-draw { from { opacity: 0; } to { opacity: 1; } }
+    .arrival-icon { position: relative; overflow: visible; pointer-events: none; }
+    .arrival-ring { position: absolute; left: -20px; top: -20px; width: 40px; height: 40px; border: 3px solid #4ade80; border-radius: 50%; opacity: 0; animation: arrival-ring 1.6s ease-out forwards; }
+    .arrival-ring:nth-child(2) { animation-delay: .35s; border-color: #ffdf00; }
+    .arrival-check { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #4ade80; color: #06210f; font-size: 20px; font-weight: 800; box-shadow: 0 0 22px rgba(74, 222, 128, .9); animation: arrival-check 2.2s cubic-bezier(.3, 1.6, .5, 1) forwards; }
+    @keyframes arrival-ring { 0% { opacity: .9; transform: scale(.3); } 100% { opacity: 0; transform: scale(5); } }
+    @keyframes arrival-check { 0% { opacity: 0; transform: scale(0); } 20% { opacity: 1; transform: scale(1.25); } 35% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: scale(.8) translateY(-14px); } }
+    @media (prefers-reduced-motion: reduce) { .gps-route { animation: none; stroke-dasharray: none; } }
     .leaflet-container { background: transparent; font-family: var(--font-body); }
     .leaflet-control-zoom a { border-color: var(--line-bright) !important; background: var(--surface-raised) !important; color: var(--ink) !important; }
     .leaflet-control-attribution { display: none; }
@@ -709,6 +719,15 @@
     }
     .gate-login-copy { margin: 0 0 28px; color: var(--muted); font-size: 14px; line-height: 1.65; }
     .department-list { display: grid; gap: 10px; }
+    .records-button, .text-button, .tool-button, .department-link, .discord-button, .enroute-button { position: relative; overflow: hidden; transition: transform .16s ease, box-shadow .22s ease, border-color .18s, background .18s, color .18s; }
+    .records-button::after, .text-button::after, .department-link::after, .discord-button::after, .enroute-button::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .14) 50%, transparent 70%); transform: translateX(-120%); transition: transform .6s ease; }
+    .records-button:hover:not(:disabled), .text-button:hover, .tool-button:hover, .department-link:hover, .discord-button:hover, .enroute-button:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 7px 18px rgba(0, 0, 0, .45), 0 0 0 1px rgba(154, 184, 204, .25); }
+    .records-button:hover:not(:disabled)::after, .text-button:hover::after, .department-link:hover::after, .discord-button:hover::after, .enroute-button:hover:not(:disabled)::after { transform: translateX(120%); }
+    .records-button:active:not(:disabled), .text-button:active, .tool-button:active, .department-link:active, .discord-button:active, .enroute-button:active:not(:disabled) { transform: translateY(0) scale(.97); box-shadow: none; }
+    .records-button:not(.close-record) { background: linear-gradient(135deg, var(--surface-raised), #1b2530); border-color: #3b4c5c; }
+    .records-button .button-emoji, .enroute-button .button-emoji, .follow-button .button-emoji { transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+    .records-button:hover .button-emoji, .enroute-button:hover .button-emoji, .follow-button:hover .button-emoji { transform: scale(1.25) rotate(-8deg); }
+    @media (prefers-reduced-motion: reduce) { .records-button, .text-button, .tool-button, .department-link, .discord-button, .enroute-button, .follow-button { transition: none; } .records-button::after, .text-button::after, .department-link::after, .discord-button::after, .enroute-button::after { display: none; } }
     .follow-button { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 42px; margin-top: 16px; padding: 0 14px; border: 1px solid #3f6f55; border-radius: 8px; background: linear-gradient(135deg, rgba(74, 222, 128, .22), rgba(74, 222, 128, .06)); color: var(--green); font: 600 12px/1 var(--font-body); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; cursor: pointer; transition: transform .15s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease; }
     .follow-button::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .18) 50%, transparent 70%); transform: translateX(-120%); transition: transform .6s ease; }
     .follow-button:hover { transform: translateY(-1px); border-color: var(--green); box-shadow: 0 6px 18px rgba(74, 222, 128, .22); }
@@ -1196,10 +1215,24 @@
     }
     function startMap() {
       if (map) return;
-      map = L.map("map", { crs: L.CRS.Simple, minZoom: -5, maxZoom: 5, zoomControl: true, attributionControl: false, zoomSnap: .25 });
+      map = L.map("map", { crs: L.CRS.Simple, minZoom: -3, maxZoom: 5, zoomControl: true, attributionControl: false, zoomSnap: .25 });
       const bounds = [[-2677.5, -2677.5], [2677.5, 2677.5]];
       L.imageOverlay("/assets/cad/map.png", bounds).addTo(map);
+      // Zoom-out is locked to the level where the whole map just fits, and panning stays near the map.
+      const lockZoom = () => {
+        if (typeof map.getBoundsZoom !== "function") return;
+        map.invalidateSize();
+        const fit = map.getBoundsZoom(bounds, false);
+        map.setMinZoom(fit);
+        if (map.getZoom() < fit) map.setZoom(fit, { animate: false });
+      };
+      if (typeof map.setMaxBounds === "function") {
+        map.setMaxBounds([[-2677.5 - 400, -2677.5 - 400], [2677.5 + 400, 2677.5 + 400]]);
+        map.options.maxBoundsViscosity = 1;
+      }
       map.fitBounds(bounds);
+      lockZoom();
+      if (typeof window.addEventListener === "function") window.addEventListener("resize", lockZoom);
       map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round((event.latlng.lng - mapTransform.x_offset) / mapTransform.x_scale)} · Z ${Math.round((event.latlng.lat - mapTransform.z_offset) / mapTransform.z_scale)}`);
       map.on("click", (event) => {
         if (following) setFollowing(false);
@@ -1212,6 +1245,17 @@
       routeLine = null;
       routePoints = null;
       routeKey = "";
+    }
+    function showArrivalBurst(destination) {
+      if (!map || typeof L.divIcon !== "function") return;
+      const burst = L.marker(markerPosition(destination), {
+        icon: L.divIcon({ className: "arrival-icon", html: '<span class="arrival-ring"></span><span class="arrival-ring"></span><span class="arrival-check">✓</span>', iconSize: [0, 0] }),
+        interactive: false, keyboard: false,
+      });
+      burst.addTo(map);
+      const element = burst.getElement?.();
+      if (element) element.addEventListener("animationend", (event) => { if (event.animationName === "arrival-check") map.removeLayer(burst); });
+      else map.removeLayer(burst);
     }
     function stopNavigation() {
       navigationRevision++;
@@ -1276,6 +1320,7 @@
         mapElement.classList.remove("arrival-pulse");
         void mapElement.offsetWidth;
         mapElement.classList.add("arrival-pulse");
+        showArrivalBurst(destination);
         return;
       }
       const key = JSON.stringify([nav.id, own.x, own.z, destination.x, destination.z]);
@@ -1287,7 +1332,7 @@
         if (revision !== navigationRevision) return;
         const route = window.CadNavigation.route(graph, own, destination);
         routePoints = route.points;
-        routeLine = L.polyline(routePoints.map(markerPosition), { color: "#ffdf00", weight: 5, opacity: 1, interactive: false }).addTo(map);
+        routeLine = L.polyline(routePoints.map(markerPosition), { color: "#ffdf00", weight: 6, opacity: 1, lineCap: "round", lineJoin: "round", className: "gps-route", interactive: false }).addTo(map);
         routeKey = key;
         navigationStatus("");
         showError("", "navigation");
