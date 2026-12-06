@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a0a0a">
   <title>Ontario Border Dispatch CAD</title>
+  <link rel="icon" type="image/png" href="/Ontario%20Border%20Dispatch%20Logo%20Circle.png">
+  <link rel="apple-touch-icon" href="/Ontario%20Border%20Dispatch%20Logo%20Circle.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -250,7 +252,6 @@
       background: transparent;
       text-align: left;
       cursor: pointer;
-      animation: cad-row-in .35s cubic-bezier(.2, .75, .2, 1) both;
     }
     .incident-item:hover, .incident-item.active { background: var(--surface-raised); }
     .incident-item.active { box-shadow: inset 3px 0 var(--accent), inset 0 0 20px rgba(76, 122, 150, 0.06); }
@@ -708,6 +709,17 @@
     }
     .gate-login-copy { margin: 0 0 28px; color: var(--muted); font-size: 14px; line-height: 1.65; }
     .department-list { display: grid; gap: 10px; }
+    .follow-button { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 42px; margin-top: 16px; padding: 0 14px; border: 1px solid #3f6f55; border-radius: 8px; background: linear-gradient(135deg, rgba(74, 222, 128, .22), rgba(74, 222, 128, .06)); color: var(--green); font: 600 12px/1 var(--font-body); letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; cursor: pointer; transition: transform .15s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease; }
+    .follow-button::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .18) 50%, transparent 70%); transform: translateX(-120%); transition: transform .6s ease; }
+    .follow-button:hover { transform: translateY(-1px); border-color: var(--green); box-shadow: 0 6px 18px rgba(74, 222, 128, .22); }
+    .follow-button:hover::after { transform: translateX(120%); }
+    .follow-button:active { transform: scale(.98); }
+    .follow-button:focus-visible { outline: 2px solid #9ab8cc; outline-offset: 3px; }
+    .follow-button .button-emoji { flex: none; }
+    .follow-button.following { border-color: #8a4a46; background: linear-gradient(135deg, rgba(255, 90, 80, .22), rgba(255, 90, 80, .06)); color: #ff8a80; }
+    .follow-button.following:hover { border-color: #ff8a80; box-shadow: 0 6px 18px rgba(255, 90, 80, .22); }
+    .follow-button.following .button-emoji { animation: follow-live 1.6s ease-in-out infinite; }
+    @keyframes follow-live { 50% { opacity: .55; transform: scale(.88); } }
     .department-link {
       display: grid;
       grid-template-columns: 28px minmax(0, 1fr) 16px;
@@ -810,6 +822,9 @@
     @keyframes cad-arrive { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
     @keyframes cad-slide-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-fade-in { from { opacity: 0; } to { opacity: 1; } }
+    .incident-item.fresh { animation: cad-row-in .35s cubic-bezier(.2, .75, .2, 1) both; }
+    .incident-item .incident-priority { animation: call-soft-pulse 2.4s ease-in-out infinite; }
+    @keyframes call-soft-pulse { 50% { opacity: .55; } }
     @keyframes cad-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-pulse { 50% { opacity: .4; box-shadow: 0 0 3px var(--green); } }
 
@@ -1274,8 +1289,7 @@
         routePoints = route.points;
         routeLine = L.polyline(routePoints.map(markerPosition), { color: "#ffdf00", weight: 5, opacity: 1, interactive: false }).addTo(map);
         routeKey = key;
-        const gap = Math.ceil(Math.max(route.startGap, route.endGap) * 2);
-        navigationStatus(`GPS to call ${nav.call_number} · Approximate road route; endpoints up to ${gap} studs from the road. Verify in game.`);
+        navigationStatus("");
         showError("", "navigation");
       } catch (error) {
         if (revision !== navigationRevision) return;
@@ -1291,7 +1305,10 @@
       following = value;
       byId("followState").textContent = value ? "Following" : (selected ? "Selected" : "No selection");
       const button = byId("followButton");
-      if (button) button.textContent = value ? "Stop following unit" : "Follow unit";
+      if (button) {
+        button.className = value ? "follow-button following" : "follow-button";
+        button.innerHTML = `<img class="button-emoji" src="/assets/cad/emojis/${value ? "35075-block" : "77710-compass"}.png" alt=""><span class="follow-label">${value ? "Stop following" : "Follow unit"}</span>`;
+      }
       if (selected?.type === "unit" && unitMarkers.has(selected.key)) {
         unitMarkers.get(selected.key).getElement()?.querySelector(".unit-marker")?.classList.toggle("selected", value);
       }
@@ -1308,7 +1325,7 @@
     }
     function renderUnitDetail(unit) {
       byId("detailHeading").textContent = "FIELD UNIT";
-      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div><div class="field"><dt>Unit status</dt><dd><span class="status-pill status-${unitStatus(unit)}" id="selectedStatus">${escapeHtml(statusText(unit))}</span></dd></div></dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer">Stop following unit</button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> View written logs</button>`;
+      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div><div class="field"><dt>Unit status</dt><dd><span class="status-pill status-${unitStatus(unit)}" id="selectedStatus">${escapeHtml(statusText(unit))}</span></dd></div></dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="follow-button following" id="followButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/35075-block.png" alt=""><span class="follow-label">Stop following</span></button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> View written logs</button>`;
       byId("followButton").addEventListener("click", () => setFollowing(!following));
       byId("unitLogsButton").addEventListener("click", () => openUnitLogs(unit.username));
       fetch(`/api/cad/unit-profile?username=${encodeURIComponent(unit.username)}`, { credentials: "same-origin" })
@@ -1465,7 +1482,7 @@
       }
     }
     const queueItems = new Map();
-    let queueShowingEmpty = false;
+    let queueShowingEmpty = true;
     function incidentMarkup(call, priority) {
       return `<span class="incident-priority"></span><span class="incident-main"><span class="incident-meta"><span>${escapeHtml(call.call_number)}</span><span>${escapeHtml(priority).toUpperCase()}</span></span><span class="incident-location">${escapeHtml(call.location)}</span><span class="incident-details">${escapeHtml(call.details)}</span></span>`;
     }
@@ -1502,13 +1519,14 @@
             if (current) selectCall(current, callMarkers.get(key));
             renderIncidentQueue(lastCalls);
           });
-          row = { node, markup: "" };
+          node.addEventListener("animationend", (event) => { if (event.animationName === "cad-row-in") row.fresh = false; node.classList.remove("fresh"); });
+          row = { node, markup: "", fresh: true };
           queueItems.set(key, row);
         }
         const markup = incidentMarkup(call, priority);
         if (row.markup !== markup) { row.node.innerHTML = markup; row.markup = markup; }
         const active = selected?.type === "call" && selected.key === key ? " active" : "";
-        const className = `incident-item priority-${priority}${active}`;
+        const className = `incident-item priority-${priority}${active}${row.fresh ? " fresh" : ""}`;
         if (row.node.className !== className) row.node.className = className;
         const inPlace = row.node.parentNode === list && row.node.previousElementSibling === previous && (previous || list.firstElementChild === row.node);
         if (!inPlace) list.appendChild(row.node);

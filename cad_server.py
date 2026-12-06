@@ -104,6 +104,10 @@ async def cad_health(request):
     }, status=200 if api_status == "ok" else 503)
 
 
+async def cad_tab_icon(request):
+    return web.FileResponse(BASE_DIR / "Ontario Border Dispatch Logo Circle.png")
+
+
 async def cad_logo(request):
     department = request.match_info.get("department", "dispatch")
     logo_path = LOGO_PATHS.get(department, LOGO_PATHS["dispatch"])
@@ -605,6 +609,7 @@ def create_app():
     app.router.add_get("/health", cad_health)
     app.router.add_get("/api/cad/config", cad_config)
     app.router.add_get("/Ontario Border Dispatch Logo.jpg", cad_logo)
+    app.router.add_get("/Ontario Border Dispatch Logo Circle.png", cad_tab_icon)
     app.router.add_get("/KryptonPeak Logo.png", cad_kp_logo)
     app.router.add_get("/assets/cad/emojis/72024-discord.gif", cad_discord_logo)
     app.router.add_get("/assets/cad/emojis/{name}", cad_emoji)

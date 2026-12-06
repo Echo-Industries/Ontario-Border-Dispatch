@@ -150,7 +150,7 @@ test("enroute displays and updates a street route, then announces arrival once",
   assert.equal(page.lines.length, 1);
   assert.equal(page.lines[0].options.color, "#ffdf00");
   assert.equal(page.lines[0].points.length, 3);
-  assert.match(page.element("navigationStatus").textContent, /10 studs/);
+  assert.equal(page.element("navigationStatus").textContent, "");
   await page.timers.at(-1)();
   assert.equal(page.lines.length, 1);
   live.data.units = [{ ...unit, x: 150, z: 150 }];
