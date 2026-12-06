@@ -91,23 +91,25 @@
   }
 
   function snap(graph, point) {
-    let best = null;
+    let bestGap = Infinity;
+    const candidates = [];
     for (const edge of graph.segments) for (let i = 1; i < edge.points.length; i++) {
       const a = edge.points[i - 1], b = edge.points[i];
       const dx = b.x - a.x, dz = b.z - a.z, squared = dx * dx + dz * dz;
       const t = squared ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / squared)) : 0;
       const projected = { x: a.x + t * dx, z: a.z + t * dz };
       const gap = distance(point, projected);
-      if (!best || gap < best.gap) best = { edge, point: projected, index: i, gap, along: edge.distances[i - 1] + t * Math.sqrt(squared) };
+      if (gap < bestGap) bestGap = gap;
+      if (gap <= MAX_SNAP) candidates.push({ edge, point: projected, index: i, gap, along: edge.distances[i - 1] + t * Math.sqrt(squared) });
     }
-    return best && best.gap <= MAX_SNAP ? best : null;
+    return candidates.filter((candidate) => candidate.gap <= bestGap + 0.1);
   }
 
   function route(graph, start, destination) {
     if (![start?.x, start?.z, destination?.x, destination?.z].every(Number.isFinite)) throw new Error("Unit or call position is unavailable.");
-    const from = snap(graph, start), to = snap(graph, destination);
-    if (!from || !to) throw new Error("Unit or call is too far from a mapped road for GPS.");
-    const heap = [], best = new Map(), previous = new Map();
+    const starts = snap(graph, start), destinations = snap(graph, destination);
+    if (!starts.length || !destinations.length) throw new Error("Unit or call is too far from a mapped road for GPS.");
+    const heap = [], best = new Map(), previous = new Map(), origins = new Map();
     function push(id, cost) {
       let i = heap.length;
       heap.push({ id, cost });
@@ -132,28 +134,43 @@
       }
       return first;
     }
-    const firstCost = from.edge.length - from.along;
-    best.set(from.edge.to, firstCost);
-    push(from.edge.to, firstCost);
+    for (const from of starts) {
+      const cost = from.edge.length - from.along + from.gap;
+      if (cost < (best.get(from.edge.to) ?? Infinity)) {
+        best.set(from.edge.to, cost);
+        origins.set(from.edge.to, from);
+        push(from.edge.to, cost);
+      }
+    }
     while (heap.length) {
       const { id, cost } = pop();
       if (cost !== best.get(id)) continue;
-      if (id === to.edge.from) break;
       for (const edge of graph.adjacency.get(id)) {
         const next = cost + edge.length;
         if (next < (best.get(edge.to) ?? Infinity)) {
           best.set(edge.to, next);
           previous.set(edge.to, edge);
+          origins.set(edge.to, origins.get(id));
           push(edge.to, next);
         }
       }
     }
-    const direct = from.edge === to.edge && from.along <= to.along;
-    const viaCost = (best.get(to.edge.from) ?? Infinity) + to.along;
-    if (direct && to.along - from.along <= viaCost) {
-      return { points: [from.point, ...from.edge.points.slice(from.index, to.index), to.point], startGap: from.gap, endGap: to.gap };
+    let choice = null;
+    for (const to of destinations) {
+      const viaCost = (best.get(to.edge.from) ?? Infinity) + to.along + to.gap;
+      if (Number.isFinite(viaCost) && (!choice || viaCost < choice.cost)) {
+        choice = { from: origins.get(to.edge.from), to, cost: viaCost, direct: false };
+      }
+      for (const from of starts) {
+        const cost = to.along - from.along + from.gap + to.gap;
+        if (from.edge === to.edge && from.along <= to.along && (!choice || cost < choice.cost)) {
+          choice = { from, to, cost, direct: true };
+        }
+      }
     }
-    if (!Number.isFinite(viaCost)) throw new Error("No connected street route is available for this call.");
+    if (!choice) throw new Error("No connected street route is available for this call.");
+    const { from, to } = choice;
+    if (choice.direct) return { points: [from.point, ...from.edge.points.slice(from.index, to.index), to.point], startGap: from.gap, endGap: to.gap };
     const edges = [];
     for (let id = to.edge.from; id !== from.edge.to;) {
       const edge = previous.get(id);

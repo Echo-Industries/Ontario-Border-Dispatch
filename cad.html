@@ -892,6 +892,7 @@
             </section>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
             <div class="legend" id="navigationStatus" role="status" hidden></div>
+            <div class="legend">Road data: <a href="https://erlc-tools.com/map-api" target="_blank" rel="noopener noreferrer">ER:LC Tools</a></div>
             <div class="legend" id="calibrationWarning" role="status">Automatic summer map alignment is approximate; verify locations in game.</div>
             <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
@@ -994,6 +995,7 @@
     let lastCalls = [];
     let routeLine = null;
     let routePoints = null;
+    let routeKey = "";
     let navigationRevision = 0;
     let roadGraphPromise = null;
     const arrivedCalls = new Set();
@@ -1153,6 +1155,7 @@
       if (routeLine && map) map.removeLayer(routeLine);
       routeLine = null;
       routePoints = null;
+      routeKey = "";
     }
     function stopNavigation() {
       navigationRevision++;
@@ -1186,6 +1189,13 @@
         showError("", "navigation");
         return;
       }
+      if (data.navigation_error) {
+        clearRoute();
+        const message = `GPS unavailable: ${data.navigation_error}`;
+        navigationStatus(message);
+        showError(message, "navigation");
+        return;
+      }
       if (arrivedCalls.has(nav.id)) {
         clearRoute();
         navigationStatus(`Arrived at call ${nav.call_number}.`);
@@ -1212,6 +1222,8 @@
         mapElement.classList.add("arrival-pulse");
         return;
       }
+      const key = JSON.stringify([nav.id, own.x, own.z, destination.x, destination.z]);
+      if (routeLine && routeKey === key) return;
       clearRoute();
       navigationStatus(`Calculating GPS to call ${nav.call_number}…`);
       try {
@@ -1220,7 +1232,9 @@
         const route = window.CadNavigation.route(graph, own, destination);
         routePoints = route.points;
         routeLine = L.polyline(routePoints.map(markerPosition), { color: "#ffdf00", weight: 5, opacity: 1, interactive: false }).addTo(map);
-        navigationStatus(`GPS to call ${nav.call_number} · Road route is approximate; verify in game.`);
+        routeKey = key;
+        const gap = Math.ceil(Math.max(route.startGap, route.endGap) * 2);
+        navigationStatus(`GPS to call ${nav.call_number} · Approximate road route; endpoints up to ${gap} studs from the road. Verify in game.`);
         showError("", "navigation");
       } catch (error) {
         if (revision !== navigationRevision) return;
@@ -1491,7 +1505,6 @@
       showCalls = !showCalls;
       byId("callsToggle").setAttribute("aria-pressed", String(showCalls));
       updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
-      if (routeLine && routePoints) routeLine.setLatLngs(routePoints.map(markerPosition));
     });
     byId("recenterButton").addEventListener("click", () => {
       setFollowing(false);
@@ -1528,6 +1541,7 @@
       if (map && ["x_scale", "x_offset", "z_scale", "z_offset"].some((key) => previousTransform[key] !== mapTransform[key])) {
         updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit", true);
         updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
+        if (routeLine && routePoints) routeLine.setLatLngs(routePoints.map(markerPosition));
       }
     }
     async function loadMapCalibration() {

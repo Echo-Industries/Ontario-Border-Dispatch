@@ -20,6 +20,65 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
             response = await bot.cad_internal_live(request)
         self.assertEqual(json.loads(response.text)["units"][0]["vehicle"], "Police Cruiser")
 
+    async def test_navigation_exposes_only_latest_active_response_for_viewer_and_department(self):
+        player = {"Player": "Fire:1", "Team": "Fire & Rescue", "Location": {"LocationX": 1, "LocationZ": 2}}
+        live = [{"Team": "Fire & Rescue", "CallNumber": 8, "Position": [50, 60]}]
+        def tracked(number, at, responders=None, **extra):
+            return {"call_number": number, "departments": ["fire"], "call_position": [10, 20],
+                    "responders": responders if responders is not None else {"42": {"department": "fire", "at": at}},
+                    **extra}
+        calls = {
+            "older": tracked("7", 1),
+            "newer": tracked("8", 2, observed_active=True),
+            "another-user": tracked("9", 10, responders={"99": {"department": "fire", "at": 10}}),
+            "completed": tracked("10", 11, completed=True),
+            "other-department": {"call_number": "11", "departments": ["dot"], "responders": {"42": {"department": "dot", "at": 12}}},
+        }
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire"}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], live), None))
+        ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=([player], live))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": []}
+        ), patch.object(bot.main_bot, "tracked_calls", calls):
+            result = json.loads((await bot.cad_internal_live(request)).text)
+        self.assertEqual(result["own_username"], "Fire")
+        self.assertEqual(result["navigation"], {"id": "newer", "call_number": "8",
+                         "destination": {"x": 50.0, "z": 60.0}, "arrival_radius": bot.ON_SCENE_RADIUS})
+        self.assertNotIn("responders", json.dumps(result))
+
+    async def test_navigation_skips_closed_observed_call_and_preserves_unnumbered_identity(self):
+        player = {"Player": "DOT:2", "Team": "DOT", "Location": {"LocationX": 1, "LocationZ": 2}}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "dot"}))
+        calls = {
+            "closed": {"call_number": "7", "departments": ["dot"], "observed_active": True,
+                       "responders": {"42": {"department": "dot", "at": 3}}},
+            "unnumbered": {"departments": ["dot"], "call_position": None,
+                           "responders": {"42": {"department": "dot", "at": 2}}},
+        }
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("dot", player, [player], []), None))
+        ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=([player], []))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": []}
+        ), patch.object(bot.main_bot, "tracked_calls", calls):
+            result = json.loads((await bot.cad_internal_live(request)).text)
+        self.assertEqual(result["navigation"]["id"], "unnumbered")
+        self.assertEqual(result["navigation"]["call_number"], "Unnumbered")
+        self.assertIsNone(result["navigation"]["destination"])
+
+    async def test_navigation_reports_call_feed_failure_instead_of_assuming_closure(self):
+        player = {"Player": "DOT:2", "Team": "DOT", "Location": {"LocationX": 1, "LocationZ": 2}}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "dot"}))
+        tracked = {"call_number": "7", "departments": ["dot"], "observed_active": True,
+                   "responders": {"42": {"department": "dot", "at": 3}}}
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("dot", player, [player], []), None))
+        ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=([player], []))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": []}
+        ), patch.dict(bot._cad_emergency_snapshot, {"available": False}), patch.object(bot.main_bot, "tracked_calls", {"id": tracked}):
+            result = json.loads((await bot.cad_internal_live(request)).text)
+        self.assertEqual(result["navigation"]["id"], "id")
+        self.assertEqual(result["navigation_error"], "Live call status is unavailable.")
+
     async def test_linked_player_match_ignores_surrounding_whitespace(self):
         member = SimpleNamespace(id=123, name="DiscordUser", display_name="DiscordUser", global_name=None)
         players = [{"Player": " LinkedUser :Unit-12", "Team": "Police", "Callsign": " Unit-12 "}]

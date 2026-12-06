@@ -10,15 +10,19 @@ const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
 async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const elements = new Map();
   function element(id) {
-    if (!elements.has(id)) elements.set(id, {
+    if (!elements.has(id)) {
+      const classes = new Set();
+      elements.set(id, {
       hidden: id === "cadApp", style: {}, textContent: "", innerHTML: "", listeners: {}, disabled: false, children: [], value: "", checked: false,
+      classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name), contains: (name) => classes.has(name) },
       addEventListener(type, handler) { this.listeners[type] = handler; }, setAttribute() {},
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       appendChild(item) { this.children.push(item); return item; },
       querySelector(selector) { return selector === ".no-calls" && this.innerHTML.includes('class="empty-state no-calls"') ? {} : null; },
       querySelectorAll() { return []; }, reset() {},
-    });
+      });
+    }
     return elements.get(id);
   }
   function createNode() {
@@ -38,6 +42,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const intervals = [];
   const requests = [];
   const markers = [];
+  const lines = [];
   let now = 0;
   let nextFrame = 1;
   const frames = new Map();
@@ -48,13 +53,17 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
     callbacks.forEach((callback) => callback(now));
   }
   let mapCreatedVisible = false;
-  const map = { handlers: {}, pans: [], setView() {}, fitBounds() {}, on(event, handler) { this.handlers[event] = handler; }, invalidateSize() {}, getZoom() { return 0; }, panTo(position) { this.pans.push(Array.from(position)); }, hasLayer() { return false; }, removeLayer() {} };
+  const map = { handlers: {}, pans: [], setView() {}, fitBounds() {}, on(event, handler) { this.handlers[event] = handler; }, invalidateSize() {}, getZoom() { return 0; }, panTo(position) { this.pans.push(Array.from(position)); }, hasLayer() { return false; }, removeLayer(layer) { layer.removed = true; } };
   let mapImage;
   const L = {
     CRS: { Simple: {} },
     map() { mapCreatedVisible = !element("cadApp").hidden; return map; },
     imageOverlay(url, bounds) { mapImage = { url, bounds }; return { addTo() {} }; },
     divIcon(options) { return options; },
+    polyline(points, options) {
+      const line = { points, options, removed: false, addTo() { lines.push(this); return this; }, setLatLngs(value) { this.points = value; } };
+      return line;
+    },
     marker(position, options) {
       const marker = {
         position, options, handlers: {},
@@ -72,7 +81,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const body = createNode();
   const context = {
     document: { getElementById: element, createElement: createNode, body },
-    window: { L, location: { search, assign() {} }, confirm: () => true },
+    window: { L, CadNavigation: mocks.navigation, location: { search, assign() {} }, confirm: () => true },
     L, URLSearchParams, console,
     performance: { now: () => now },
     requestAnimationFrame: (callback) => { const id = nextFrame++; frames.set(id, callback); return id; },
@@ -80,7 +89,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
     fetch: async (url, options = {}) => {
       requests.push({ url, options });
       if (mocks.responses?.[url]) {
-        const reply = typeof mocks.responses[url] === "function" ? mocks.responses[url](options) : mocks.responses[url];
+        const reply = typeof mocks.responses[url] === "function" ? await mocks.responses[url](options) : mocks.responses[url];
         return response(reply.status, reply.data);
       }
       if (url === "/api/cad/live") return response(live.status, live.data);
@@ -96,7 +105,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   };
   vm.runInNewContext(script, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { element, body, timers, intervals, requests, markers, map, mapCreatedVisible, mapImage, advanceFrame, frames };
+  return { element, body, timers, intervals, requests, markers, lines, map, mapCreatedVisible, mapImage, advanceFrame, frames };
 }
 
 function toastMessages(page) {
@@ -125,6 +134,127 @@ test("authorized feed opens CAD before initializing the map", async () => {
   assert.equal(page.body.classList.contains("gate-view"), false);
   assert.equal(page.mapCreatedVisible, true);
   assert.equal(page.mapImage.url, "/assets/cad/map.png");
+});
+
+test("enroute displays and updates a street route, then announces arrival once", async () => {
+  const unit = { username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 };
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [unit], calls: [], updated_at: 1,
+    navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({
+    points: [start, { x: start.x, z: end.z }, end], startGap: 0, endGap: 5,
+  }) };
+  const page = await loadPage(live, "", [], { navigation, responses: {
+    "/assets/cad/navigation/roads-summer.json": { status: 200, data: {} },
+  } });
+  assert.equal(page.lines.length, 1);
+  assert.equal(page.lines[0].options.color, "#ffdf00");
+  assert.equal(page.lines[0].points.length, 3);
+  assert.match(page.element("navigationStatus").textContent, /10 studs/);
+  await page.timers.at(-1)();
+  assert.equal(page.lines.length, 1);
+  live.data.units = [{ ...unit, x: 150, z: 150 }];
+  await page.timers.at(-1)();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(page.lines.length, 2);
+  assert.equal(page.lines[0].removed, true);
+  live.data.units = [{ ...unit, x: 300, z: 250 }];
+  await page.timers.at(-1)();
+  assert.equal(page.lines[1].removed, true);
+  assert.equal(page.element("map").classList.contains("arrival-pulse"), true);
+  assert.deepEqual(toastMessages(page), ["Arrived at call 7."]);
+  await page.timers.at(-1)();
+  assert.deepEqual(toastMessages(page), ["Arrived at call 7."]);
+});
+
+test("navigation failures and access loss remove the route without reporting arrival", async () => {
+  const unit = { username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 };
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [unit], calls: [], updated_at: 1,
+    navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({ points: [start, end], startGap: 0, endGap: 0 }) };
+  const page = await loadPage(live, "", [], { navigation, responses: {
+    "/assets/cad/navigation/roads-summer.json": { status: 200, data: {} },
+  } });
+  live.data.units = [];
+  await page.timers.at(-1)();
+  assert.equal(page.lines[0].removed, true);
+  assert.match(page.element("navigationStatus").textContent, /position is missing/);
+  assert.equal(toastMessages(page).some((message) => message.includes("Arrived")), false);
+  live.status = 403;
+  live.data = { error: "Access revoked." };
+  await page.timers.at(-1)();
+  assert.equal(page.element("navigationStatus").hidden, true);
+});
+
+test("a missing road graph or unavailable call feed surfaces an error instead of a straight route", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 }],
+    calls: [], updated_at: 1, navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  const navigation = { createGraph: () => ({}), route: () => { throw new Error("No connected street route is available for this call."); } };
+  const page = await loadPage(live, "", [], { navigation, responses: {
+    "/assets/cad/navigation/roads-summer.json": { status: 404, data: {} },
+  } });
+  assert.equal(page.lines.length, 0);
+  assert.match(page.element("navigationStatus").textContent, /road data could not be loaded/i);
+  live.data.navigation_error = "Live call status is unavailable.";
+  await page.timers.at(-1)();
+  assert.match(page.element("navigationStatus").textContent, /Live call status is unavailable/);
+  assert.equal(page.lines.length, 0);
+  assert.equal(toastMessages(page).some((message) => message.includes("Arrived")), false);
+});
+
+test("a closed call removes its route and a different call can arrive", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 }],
+    calls: [], updated_at: 1, navigation: { id: "old", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({ points: [start, end], startGap: 0, endGap: 0 }) };
+  const page = await loadPage(live, "", [], { navigation, responses: { "/assets/cad/navigation/roads-summer.json": { status: 200, data: {} } } });
+  live.data.navigation = null;
+  await page.timers.at(-1)();
+  assert.equal(page.lines[0].removed, true);
+  assert.equal(page.element("navigationStatus").hidden, true);
+  live.data.navigation = { id: "new", call_number: "7", destination: { x: 0, z: 0 }, arrival_radius: 100 };
+  await page.timers.at(-1)();
+  assert.deepEqual(toastMessages(page), ["Arrived at call 7."]);
+});
+
+test("a late road download cannot restore a route after access is revoked", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 }],
+    calls: [], updated_at: 1, navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  let resolveRoads;
+  const roads = new Promise((resolve) => { resolveRoads = resolve; });
+  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({ points: [start, end], startGap: 0, endGap: 0 }) };
+  const page = await loadPage(live, "", [], { navigation, responses: { "/assets/cad/navigation/roads-summer.json": () => roads } });
+  live.status = 403;
+  live.data = { error: "Access revoked." };
+  await page.timers.at(-1)();
+  resolveRoads({ status: 200, data: {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(page.lines.length, 0);
+  assert.equal(page.element("navigationStatus").hidden, true);
+});
+
+test("map calibration reprojects the active route", async () => {
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
+    department_label: "CBSA", units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 }],
+    calls: [], updated_at: 1, navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
+  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({ points: [start, end], startGap: 0, endGap: 0 }) };
+  const calibration = { x_scale: 2, x_offset: 10, z_scale: -2, z_offset: 20 };
+  const page = await loadPage(live, "", [], { navigation, responses: {
+    "/assets/cad/navigation/roads-summer.json": { status: 200, data: {} },
+    "/api/cad/map-calibration": (options) => ({ status: 200, data: { calibration: options.method === "POST" ? calibration : null } }),
+  } });
+  page.element("calibrateButton").listeners.click();
+  for (const [id, value] of [["calX1", "-500"], ["calZ1", "-800"], ["calX2", "500"], ["calZ2", "800"]]) page.element(id).value = value;
+  page.element("pickPoint1").listeners.click();
+  page.map.handlers.click({ latlng: { lng: -990, lat: 1620 } });
+  page.element("pickPoint2").listeners.click();
+  page.map.handlers.click({ latlng: { lng: 1010, lat: -1580 } });
+  await page.element("saveCalibration").listeners.click();
+  assert.deepEqual(Array.from(page.lines[0].points[0]), [20, 10]);
+  assert.deepEqual(Array.from(page.lines[0].points[1]), [-580, 610]);
 });
 
 test("fire and DOT show department logos and their report workflows", async () => {

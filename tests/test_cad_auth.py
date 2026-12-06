@@ -129,6 +129,16 @@ class CadAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.content_type, "image/png")
             self.assertTrue((await response.content.read(8)).startswith(b"\x89PNG\r\n\x1a\n"))
 
+    async def test_navigation_assets_are_served_from_the_cad_service(self):
+        async with TestClient(TestServer(cad_server.create_app())) as client:
+            script = await client.get("/assets/cad/navigation/navigation.js")
+            self.assertEqual(script.status, 200)
+            self.assertIn("createGraph", await script.text())
+            roads = await client.get("/assets/cad/navigation/roads-summer.json")
+            self.assertEqual(roads.status, 200)
+            self.assertEqual((await roads.json())["attribution"]["by"], "ER:LC Tools")
+            self.assertEqual((await client.get("/assets/cad/navigation/other.json")).status, 404)
+
     async def test_sign_in_stores_identity_without_a_department(self):
         settings = {
             "CLIENT_ID": "client",
