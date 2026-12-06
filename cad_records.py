@@ -68,6 +68,8 @@ def prepare_record(data, roster, own_id, department):
     officer = players.get(str(own_id))
     if not suspect or not officer:
         raise RecordError("The suspect and logging officer must be in game. Refresh the player list.")
+    if str(suspect.get("team", "")).strip().casefold() != "civilian":
+        raise RecordError("Logs can only be created for civilians, not department members.")
     record = {
         "type": kind, "suspect_id": suspect["id"], "suspect": suspect,
         "officer": {"id": officer["id"], "username": officer["username"], "callsign": officer["callsign"]},

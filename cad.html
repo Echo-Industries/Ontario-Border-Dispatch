@@ -287,8 +287,32 @@
     }
     .tool-button:hover { border-color: var(--accent); color: var(--ink); }
     .button-emoji { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; }
+    .heading-emoji { width: 14px; height: 14px; margin-right: 6px; object-fit: contain; vertical-align: -3px; }
+    .stat-emoji { width: 11px; height: 11px; margin-right: 4px; object-fit: contain; vertical-align: -2px; }
+    .glyph-emoji { width: 26px; height: 26px; object-fit: contain; }
+    .records-form { display: grid; gap: 14px; }
+    .records-form[hidden] { display: none; }
+    .records-form > div { min-width: 0; }
+    .records-form > div[hidden] { display: none; }
+    .records-form > div { display: grid; gap: 14px; }
+    .form-actions { display: flex; justify-content: flex-end; margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .form-actions .records-button { min-width: 150px; }
+    .select-wrap { position: relative; }
+    .select-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+    .select-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 38px; padding: 9px 11px; border: 1px solid var(--line-bright); border-radius: 7px; background: var(--surface-raised); color: var(--ink); cursor: pointer; font: inherit; text-align: left; transition: border-color .2s, box-shadow .2s; }
+    .select-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .select-button::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); transition: transform .2s; }
+    .select-wrap.open .select-button::after { transform: translateY(1px) rotate(-135deg); }
+    .select-button:hover, .select-wrap.open .select-button { border-color: var(--accent); }
+    .select-button:focus-visible { outline: 2px solid #9ab8cc; outline-offset: 2px; }
+    .select-button:disabled { cursor: not-allowed; opacity: .55; }
+    .select-list { position: absolute; z-index: 950; top: calc(100% + 4px); left: 0; right: 0; max-height: 230px; overflow-y: auto; padding: 4px; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--surface); box-shadow: 0 14px 40px rgba(0, 0, 0, .65); animation: cad-slide-down .18s ease both; }
+    .select-list[hidden] { display: none; }
+    .select-option { padding: 8px 10px; border-radius: 6px; color: var(--ink); cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
+    .select-option:hover, .select-option.active { background: var(--surface-raised); }
+    .select-option[aria-selected="true"] { color: #bff0d3; box-shadow: inset 3px 0 #3aa46c; }
     .records-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
-    .records-button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--surface-raised); color: var(--ink); cursor: pointer; }
+    .records-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 9px 14px; font: inherit; font-size: 13px; line-height: 1.2; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--surface-raised); color: var(--ink); cursor: pointer; }
     .records-button:hover { border-color: var(--accent); }
     .records-overlay { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px; background: rgba(0,0,0,.8); }
     .records-panel { width: min(820px, 100%); max-height: 92vh; overflow-y: auto; padding: 22px; border: 1px solid var(--line-bright); border-radius: 14px; background: var(--surface); box-shadow: 0 20px 70px #000; }
@@ -307,10 +331,6 @@
     .record-card img { display: block; max-width: 180px; max-height: 180px; margin: 10px 0; border-radius: 8px; }
     .drop-zone { border: 1px dashed var(--line-bright); padding: 12px; border-radius: 8px; }
     .records-status { margin-top: 12px; color: var(--amber); font-size: 12px; }
-    .calibration-panel { padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
-    .calibration-panel .records-grid { margin: 8px 0; }
-    .calibration-panel .records-field { min-width: 90px; }
-    .calibration-panel .records-grid { grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); }
     .tool-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); color: #9ab8cc; }
     #map {
       position: relative;
@@ -357,6 +377,57 @@
       outline-offset: 2px;
       box-shadow: 0 0 0 2px #07090c, 0 0 22px rgba(76, 122, 150, 0.55);
     }
+    .unit-marker { animation: unit-pop .5s cubic-bezier(.2, .85, .25, 1.15) both; transition: border-color .6s ease, color .6s ease, background-color .6s ease; }
+    .unit-marker::after {
+      content: "";
+      position: absolute;
+      inset: -6px;
+      border: 2px solid transparent;
+      border-radius: 9px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .6s ease, border-color .6s ease;
+    }
+    .unit-marker.status-available::after { opacity: 1; border-color: #3aa46c; box-shadow: 0 0 8px rgba(58, 164, 108, .5); }
+    .unit-marker.status-enroute::after { border-color: #3aa46c; box-shadow: 0 0 12px rgba(58, 164, 108, .7); animation: ring-fade 2.6s ease-in-out infinite; }
+    .unit-marker.status-on_scene::after { opacity: 1; border-color: #4cb8ff; box-shadow: 0 0 14px rgba(76, 184, 255, .75), inset 0 0 8px rgba(76, 184, 255, .4); }
+    .unit-marker.status-unavailable::after { opacity: 1; border-color: #e0b341; box-shadow: 0 0 12px rgba(224, 179, 65, .65); }
+    .unit-marker.status-panic { border-color: #e0463f; background: #3a1210; color: #ffd3d0; }
+    .unit-marker.status-panic::after { border-color: #ff3b32; box-shadow: 0 0 22px rgba(255, 59, 50, .9); animation: panic-ring .7s ease-in-out infinite; }
+    @keyframes unit-pop { from { opacity: 0; filter: brightness(2.2); } to { opacity: 1; filter: none; } }
+    @keyframes ring-fade { 0%, 100% { opacity: .1; } 50% { opacity: 1; } }
+    @keyframes panic-ring { 0%, 100% { opacity: .35; transform: scale(1); } 50% { opacity: 1; transform: scale(1.18); } }
+    .call-marker::after {
+      content: "";
+      position: absolute;
+      inset: -5px;
+      border: 2px solid #a63834;
+      border-radius: 8px;
+      opacity: 0;
+      pointer-events: none;
+      animation: call-ping 2.4s ease-out infinite;
+    }
+    .call-marker.priority-high::after { animation-duration: 1.2s; border-color: #ff3b32; }
+    @keyframes call-ping { 0% { opacity: .85; transform: scale(.85); } 100% { opacity: 0; transform: scale(1.6); } }
+    .status-pill { display: inline-flex; align-items: center; gap: 7px; }
+    .status-pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #3aa46c; }
+    .status-pill.status-enroute::before { animation: ring-fade 2.6s ease-in-out infinite; }
+    .status-pill.status-on_scene::before { background: #4cb8ff; box-shadow: 0 0 8px #4cb8ff; }
+    .status-pill.status-unavailable::before { background: #e0b341; }
+    .status-pill.status-panic { color: #ff7b74; }
+    .status-pill.status-panic::before { background: #ff3b32; animation: panic-ring .7s ease-in-out infinite; }
+    .panic-banner { display: grid; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #a63834; background: rgba(166, 56, 52, .22); animation: panic-banner 1.1s ease-in-out infinite, cad-slide-down .4s ease both; }
+    .panic-banner[hidden] { display: none; }
+    .panic-item { display: flex; align-items: center; gap: 10px; color: #ffd3d0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .panic-item span { flex: 1; }
+    .panic-item button { padding: 4px 9px; border: 1px solid #ff6b63; border-radius: 6px; background: transparent; color: #ffd3d0; cursor: pointer; font: inherit; }
+    @keyframes panic-banner { 50% { background: rgba(166, 56, 52, .5); } }
+    #map.panic-flash { animation: panic-flash 1.4s ease-out; }
+    @keyframes panic-flash { 0% { box-shadow: inset 0 0 0 0 rgba(255, 59, 50, 0); } 25% { box-shadow: inset 0 0 120px 20px rgba(255, 59, 50, .65); } 100% { box-shadow: inset 0 0 0 0 rgba(255, 59, 50, 0); } }
+    .detail-content > * { animation: cad-fade-in .35s ease both; }
+    .enroute-button { width: 100%; margin-top: 16px; padding: 11px; border: 1px solid #3aa46c; border-radius: 8px; background: rgba(58, 164, 108, .14); color: #bff0d3; cursor: pointer; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; transition: background .2s, transform .15s; }
+    .enroute-button:hover:not(:disabled) { background: rgba(58, 164, 108, .3); transform: translateY(-1px); }
+    .enroute-button:disabled { cursor: default; opacity: .65; }
     .call-marker {
       position: relative;
       display: grid;
@@ -848,52 +919,33 @@
         <div class="page-heading">
           <div class="department-heading"><img class="department-logo" id="departmentLogo" alt="" hidden><div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div></div>
           <div class="stats" aria-label="Live totals">
-            <div class="stat"><strong id="unitCount">0</strong><span>Units</span></div>
-            <div class="stat"><strong id="callCount">0</strong><span>Open calls</span></div>
-            <div class="stat"><strong id="highCount">0</strong><span>Priority 1</span></div>
+            <div class="stat"><strong id="unitCount">0</strong><span><img class="stat-emoji" src="/assets/cad/emojis/91221-members.png" alt="">Units</span></div>
+            <div class="stat"><strong id="callCount">0</strong><span><img class="stat-emoji" src="/assets/cad/emojis/586619-phonecall.png" alt="">Open calls</span></div>
+            <div class="stat"><strong id="highCount">0</strong><span><img class="stat-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt="">Priority 1</span></div>
           </div>
         </div>
         <div class="records-actions">
           <button class="records-button" id="openNcic" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> NCIC lookup</button>
-          <button class="records-button" id="openRecord" type="button"><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> New log</button>
-          <button class="records-button" id="openReports" type="button" hidden>Department reports</button>
+          <button class="records-button" id="openRecord" type="button"><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> Create log</button>
+          <button class="records-button" id="openReports" type="button" hidden><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> Create log</button>
         </div>
         <div class="workspace">
           <aside class="incident-rail" aria-label="Active call queue">
-            <div class="rail-heading"><strong>ACTIVE INCIDENTS</strong><span id="incidentCount">0 / 0</span></div>
+            <div class="rail-heading"><strong><img class="heading-emoji" src="/assets/cad/emojis/93838-bell.png" alt="">ACTIVE INCIDENTS</strong><span id="incidentCount">0 / 0</span></div>
             <div class="incident-list" id="incidentList"><div class="empty-state no-calls" style="min-height:180px"><strong>NO ACTIVE CALLS</strong><span class="no-calls-indicator" aria-hidden="true"><i></i><i></i><i></i></span></div></div>
           </aside>
           <section class="map-column" aria-label="Department map">
             <div class="map-toolbar">
-              <div class="map-label"><strong>Field map</strong><span>·</span><span id="mapCoordinates">X 0 · Z 0</span></div>
+              <div class="map-label"><strong><img class="heading-emoji" src="/assets/cad/emojis/77710-compass.png" alt="">Field map</strong><span>·</span><span id="mapCoordinates">X 0 · Z 0</span></div>
               <div class="map-controls">
-                <button class="records-button" id="calibrateButton" type="button" title="Calibrate map with two known positions">Calibrate</button>
                 <button class="tool-button" id="unitsToggle" type="button" aria-label="Toggle unit markers" aria-pressed="true" title="Show or hide units"><img class="button-emoji" src="/assets/cad/emojis/91221-members.png" alt=""></button>
                 <button class="tool-button" id="callsToggle" type="button" aria-label="Toggle call markers" aria-pressed="true" title="Show or hide calls"><img class="button-emoji" src="/assets/cad/emojis/56721-map.png" alt=""></button>
                 <button class="tool-button" id="recenterButton" type="button" aria-label="Show all units and calls" title="Show all units and calls"><img class="button-emoji" src="/assets/cad/emojis/962321-maparrow.png" alt=""></button>
               </div>
             </div>
-            <section class="calibration-panel" id="calibrationPanel" hidden aria-label="Map calibration">
-              <p class="records-help">Enter two known in-game X/Z coordinates, then select each matching location on the map. Choose points far apart in both X and Z. Calibration is shared across the CAD.</p>
-              <div class="records-grid">
-                <label class="records-field">Point 1 X <input id="calX1" type="number" step="any"></label>
-                <label class="records-field">Point 1 Z <input id="calZ1" type="number" step="any"></label>
-                <label class="records-field">Point 2 X <input id="calX2" type="number" step="any"></label>
-                <label class="records-field">Point 2 Z <input id="calZ2" type="number" step="any"></label>
-              </div>
-              <div class="records-actions">
-                <button class="records-button" id="pickPoint1" type="button">Pick point 1 on map</button>
-                <button class="records-button" id="pickPoint2" type="button">Pick point 2 on map</button>
-                <button class="records-button" id="saveCalibration" type="button">Save calibration</button>
-                <button class="records-button" id="resetCalibration" type="button">Use automatic calibration</button>
-                <button class="records-button" id="cancelCalibration" type="button">Cancel</button>
-              </div>
-              <p class="records-status" id="calibrationStatus" role="status"></p>
-            </section>
+            <div class="panic-banner" id="panicBanner" role="alert" hidden></div>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
             <div class="legend" id="navigationStatus" role="status" hidden></div>
-            <div class="legend">Road data: <a href="https://erlc-tools.com/map-api" target="_blank" rel="noopener noreferrer">ER:LC Tools</a></div>
-            <div class="legend" id="calibrationWarning" role="status">Automatic summer map alignment is approximate; verify locations in game.</div>
             <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
           <aside class="detail" aria-label="Selected unit or call details">
@@ -905,7 +957,7 @@
         </div>
         <div class="records-overlay" id="recordsOverlay" hidden>
           <section class="records-panel" role="dialog" aria-modal="true" aria-labelledby="recordsTitle">
-            <div class="records-heading"><h2 id="recordsTitle">NCIC lookup</h2><button class="records-button" id="closeRecords" type="button">Close</button></div>
+            <div class="records-heading"><h2 id="recordsTitle">NCIC lookup</h2><button class="records-button" id="closeRecords" type="button"><img class="button-emoji" src="/assets/cad/emojis/35075-block.png" alt=""> Close</button></div>
             <p class="records-help" id="ncicHelp">Records are shared with authorized CAD departments. In-game vehicle information identifies spawned vehicles by owner, not the current driver.</p>
             <div id="lookupView">
               <div class="records-grid"><label class="records-field">Suspect <select id="lookupSuspect"><option value="">Select an in-game player</option></select></label></div>
@@ -919,7 +971,7 @@
               </div>
               <div id="recordHistory"></div>
             </div>
-            <form id="recordForm" hidden>
+            <form id="recordForm" class="records-form" hidden>
               <div class="records-grid">
                 <label class="records-field">Log type <select id="recordType"><option value="arrest">Arrest</option><option value="citation">Citation</option><option value="warrant">Warrant</option><option value="bolo">BOLO</option></select></label>
                 <label class="records-field">Suspect <select id="recordSuspect" required><option value="">Select an in-game player</option></select></label>
@@ -947,17 +999,17 @@
                 <label class="records-field" id="riskField" hidden>Suggested risk (adjust if needed) <select id="recordRisk"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select></label>
               </div>
               <p class="records-help">The date and primary/logging officer are recorded automatically. Risk is a keyword suggestion, not a safety assessment.</p>
-              <button class="records-button" id="saveRecord" type="submit"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> Save log</button>
+              <div class="form-actions"><button class="records-button" id="saveRecord" type="submit"><img class="button-emoji" src="/assets/cad/emojis/11198-tick.png" alt=""> Create log</button></div>
             </form>
             <div id="reportsView" hidden>
               <p class="records-help">Reports are visible to authorized members of this department. Showing the latest 100 reports.</p>
-              <form id="reportForm">
+              <form id="reportForm" class="records-form">
                 <div class="records-grid">
                   <label class="records-field">Report type <select id="reportType"></select></label>
                   <label class="records-field">Location <input id="reportLocation" maxlength="256" required></label>
                 </div>
                 <label class="records-field">Details <textarea id="reportDetails" maxlength="4000" required></textarea></label>
-                <button class="records-button" id="saveReport" type="submit">Save report</button>
+                <div class="form-actions"><button class="records-button" id="saveReport" type="submit"><img class="button-emoji" src="/assets/cad/emojis/11198-tick.png" alt=""> Create log</button></div>
               </form>
               <h3>Recent reports</h3>
               <div id="reportHistory"></div>
@@ -1007,12 +1059,7 @@
     let activeDepartment = "";
     let riskTouched = false;
     const automaticMapTransform = { x_scale: 1, x_offset: -2677.5, z_scale: -1, z_offset: 2677.5 };
-    let mapTransform = automaticMapTransform;
-    let calibrationLoaded = false;
-    let calibrationLoading = false;
-    let calibrationRevision = 0;
-    let pickingPoint = null;
-    let calibrationPoints = [null, null];
+    const mapTransform = automaticMapTransform;
     const errors = { auth: "", map: "", feed: "", health: "", navigation: "" };
 
     function setLiveState(state, label) {
@@ -1073,8 +1120,6 @@
     async function showDepartmentPicker(message = "") {
       closeRecords();
       stopNavigation();
-      pickingPoint = null;
-      byId("calibrationPanel").hidden = true;
       app.hidden = true;
       gate.style.display = "block";
       document.body.classList.add("gate-view");
@@ -1142,11 +1187,7 @@
       map.fitBounds(bounds);
       map.on("mousemove", (event) => byId("mapCoordinates").textContent = `X ${Math.round((event.latlng.lng - mapTransform.x_offset) / mapTransform.x_scale)} · Z ${Math.round((event.latlng.lat - mapTransform.z_offset) / mapTransform.z_scale)}`);
       map.on("click", (event) => {
-        if (pickingPoint !== null) {
-          calibrationPoints[pickingPoint] = { map_x: event.latlng.lng, map_y: event.latlng.lat };
-          byId("calibrationStatus").textContent = `Point ${pickingPoint + 1} marked on map.`;
-          pickingPoint = null;
-        } else if (following) setFollowing(false);
+        if (following) setFollowing(false);
       });
       setTimeout(() => map.invalidateSize(), 50);
     }
@@ -1267,7 +1308,7 @@
     }
     function renderUnitDetail(unit) {
       byId("detailHeading").textContent = "FIELD UNIT";
-      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div>${field("Unit status", "In service")}</dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer">Stop following unit</button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px">View written logs</button>`;
+      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div><div class="field"><dt>Unit status</dt><dd><span class="status-pill status-${unitStatus(unit)}" id="selectedStatus">${escapeHtml(statusText(unit))}</span></dd></div></dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="department-link" id="followButton" type="button" style="width:100%;margin-top:16px;cursor:pointer">Stop following unit</button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> View written logs</button>`;
       byId("followButton").addEventListener("click", () => setFollowing(!following));
       byId("unitLogsButton").addEventListener("click", () => openUnitLogs(unit.username));
       fetch(`/api/cad/unit-profile?username=${encodeURIComponent(unit.username)}`, { credentials: "same-origin" })
@@ -1287,18 +1328,69 @@
       if (byId("selectedVehicle")) byId("selectedVehicle").textContent = unit.vehicle;
       if (byId("selectedX")) byId("selectedX").textContent = Math.round(unit.x);
       if (byId("selectedZ")) byId("selectedZ").textContent = Math.round(unit.z);
+      const status = byId("selectedStatus");
+      if (status) {
+        status.textContent = statusText(unit);
+        status.className = `status-pill status-${unitStatus(unit)}`;
+      }
+    }
+    let callDetailSignature = "";
+    function ownUnit() { return lastUnits.find((unit) => unit.username.toLowerCase() === ownUsername.toLowerCase()); }
+    function renderCallDetailOnly(call, force = false) {
+      const own = ownUnit();
+      const responding = own && ["enroute", "on_scene"].includes(unitStatus(own)) && String(own.call_number) === String(call.call_number);
+      const signature = JSON.stringify([call.call_number, call.priority, call.location, call.caller, call.details, Math.round(call.x), Math.round(call.z), Boolean(responding)]);
+      if (!force && signature === callDetailSignature) return;
+      callDetailSignature = signature;
+      byId("detailHeading").textContent = `CALL ${call.call_number}`;
+      const priority = String(call.priority || "medium").toLowerCase();
+      const button = responding
+        ? '<button class="enroute-button" id="enrouteButton" type="button" disabled><img class="heading-emoji" src="/assets/cad/emojis/421266-car.png" alt="">You are responding</button>'
+        : '<button class="enroute-button" id="enrouteButton" type="button"><img class="heading-emoji" src="/assets/cad/emojis/421266-car.png" alt="">Enroute</button>';
+      byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0"><img class="glyph-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt=""></div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>${button}`;
+      byId("enrouteButton")?.addEventListener("click", () => respondEnroute(call));
+    }
+    async function respondEnroute(call) {
+      const button = byId("enrouteButton");
+      if (button) button.disabled = true;
+      try {
+        const response = await fetch("/api/cad/enroute", {
+          method: "POST", credentials: "same-origin", cache: "no-store",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ call_number: String(call.call_number) }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "You could not be marked enroute.");
+        showToast(`Enroute to call ${call.call_number}. GPS route loading.`, "success");
+        clearTimeout(pollTimer);
+        poll();
+      } catch (error) {
+        showToast(error.message || "You could not be marked enroute.", "error");
+        if (button) button.disabled = false;
+      }
     }
     function selectCall(call, marker) {
       setFollowing(false);
       selected = { type: "call", key: String(call.call_number) };
-      setFollowing(false);
       if (marker) map.setView(markerPosition(call), Math.max(map.getZoom(), 1), { animate: true });
-      byId("detailHeading").textContent = `CALL ${call.call_number}`;
-      const priority = String(call.priority || "medium").toLowerCase();
-      byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0;color:var(--red)">!</div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>`;
+      renderCallDetailOnly(call, true);
+    }
+    const STATUS_LABELS = { available: "Available", enroute: "Enroute", on_scene: "On scene", unavailable: "Unavailable", panic: "PANIC" };
+    function unitStatus(unit) { return STATUS_LABELS[unit.status] ? unit.status : "available"; }
+    function statusText(unit) {
+      const status = unitStatus(unit);
+      if (unit.call_number && ["enroute", "on_scene", "panic"].includes(status)) {
+        return status === "enroute" ? `Enroute to call ${unit.call_number}` : `${STATUS_LABELS[status]} · call ${unit.call_number}`;
+      }
+      return STATUS_LABELS[status];
     }
     function unitIcon(unit) {
-      return L.divIcon({ className: "unit-icon", html: `<div class="unit-marker">${escapeHtml(unit.callsign)}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+      return L.divIcon({ className: "unit-icon", html: `<div class="unit-marker status-${unitStatus(unit)}">${escapeHtml(unit.callsign)}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+    }
+    function applyUnitStatus(marker, unit) {
+      const element = marker.getElement()?.querySelector(".unit-marker");
+      if (!element) return;
+      Object.keys(STATUS_LABELS).forEach((status) => element.classList.remove(`status-${status}`));
+      element.classList.add(`status-${unitStatus(unit)}`);
     }
     function makeUnitMarker(unit) {
       const marker = L.marker(markerPosition(unit), { icon: unitIcon(unit) });
@@ -1306,7 +1398,7 @@
       return marker;
     }
     function makeCallMarker(call) {
-      const marker = L.marker(markerPosition(call), { icon: L.divIcon({ className: "call-icon", html: `<div class="call-marker"><span>${escapeHtml(call.call_number).slice(-4)}</span></div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) });
+      const marker = L.marker(markerPosition(call), { icon: L.divIcon({ className: "call-icon", html: `<div class="call-marker priority-${escapeHtml(String(call.priority || "medium").toLowerCase())}"><span>${escapeHtml(call.call_number).slice(-4)}</span></div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) });
       marker.on("click", () => selectCall(marker.cadItem, marker));
       return marker;
     }
@@ -1356,6 +1448,7 @@
           if (kind === "unit") moveUnitMarker(marker, markerPosition(item), snap);
           else marker.setLatLng(markerPosition(item));
           if (kind === "unit" && marker.cadItem.callsign !== item.callsign) marker.setIcon(unitIcon(item));
+          else if (kind === "unit" && unitStatus(marker.cadItem) !== unitStatus(item)) applyUnitStatus(marker, item);
         }
         marker.cadItem = item;
         if (visible && !map.hasLayer(marker)) marker.addTo(map);
@@ -1371,29 +1464,109 @@
         showEmptyDetail();
       }
     }
+    const queueItems = new Map();
+    let queueShowingEmpty = false;
+    function incidentMarkup(call, priority) {
+      return `<span class="incident-priority"></span><span class="incident-main"><span class="incident-meta"><span>${escapeHtml(call.call_number)}</span><span>${escapeHtml(priority).toUpperCase()}</span></span><span class="incident-location">${escapeHtml(call.location)}</span><span class="incident-details">${escapeHtml(call.details)}</span></span>`;
+    }
     function renderIncidentQueue(calls) {
       const list = byId("incidentList");
       byId("incidentCount").textContent = `${calls.length} / ${calls.filter((call) => String(call.priority).toLowerCase() === "high").length} PRI-1`;
       if (!calls.length) {
-        if (!list.querySelector(".no-calls")) list.innerHTML = '<div class="empty-state no-calls" style="min-height:180px"><strong>NO ACTIVE CALLS</strong><span class="no-calls-indicator" aria-hidden="true"><i></i><i></i><i></i></span></div>';
+        if (!queueShowingEmpty) {
+          list.innerHTML = '<div class="empty-state no-calls" style="min-height:180px"><strong>NO ACTIVE CALLS</strong><span class="no-calls-indicator" aria-hidden="true"><i></i><i></i><i></i></span></div>';
+          queueItems.clear();
+          queueShowingEmpty = true;
+        }
         return;
       }
-      list.innerHTML = calls.map((call) => {
+      if (queueShowingEmpty) {
+        list.innerHTML = "";
+        queueShowingEmpty = false;
+      }
+      // Rows are keyed by call number and updated in place, so existing rows never re-animate or lose scroll position.
+      const keys = new Set(calls.map((call) => String(call.call_number)));
+      for (const [key, row] of queueItems) {
+        if (!keys.has(key)) { row.node.remove(); queueItems.delete(key); }
+      }
+      let previous = null;
+      for (const call of calls) {
+        const key = String(call.call_number);
         const priority = String(call.priority || "medium").toLowerCase();
-        const active = selected?.type === "call" && selected.key === String(call.call_number) ? " active" : "";
-        return `<button type="button" class="incident-item priority-${escapeHtml(priority)}${active}" data-call-number="${escapeHtml(call.call_number)}"><span class="incident-priority"></span><span class="incident-main"><span class="incident-meta"><span>${escapeHtml(call.call_number)}</span><span>${escapeHtml(priority).toUpperCase()}</span></span><span class="incident-location">${escapeHtml(call.location)}</span><span class="incident-details">${escapeHtml(call.details)}</span></span></button>`;
-      }).join("");
-      list.querySelectorAll(".incident-item").forEach((button) => {
-        button.addEventListener("click", () => {
-          const call = calls.find((item) => String(item.call_number) === button.dataset.callNumber);
-          if (call) selectCall(call, callMarkers.get(String(call.call_number)));
-          renderIncidentQueue(calls);
-        });
-      });
+        let row = queueItems.get(key);
+        if (!row) {
+          const node = document.createElement("button");
+          node.type = "button";
+          node.addEventListener("click", () => {
+            const current = lastCalls.find((item) => String(item.call_number) === key);
+            if (current) selectCall(current, callMarkers.get(key));
+            renderIncidentQueue(lastCalls);
+          });
+          row = { node, markup: "" };
+          queueItems.set(key, row);
+        }
+        const markup = incidentMarkup(call, priority);
+        if (row.markup !== markup) { row.node.innerHTML = markup; row.markup = markup; }
+        const active = selected?.type === "call" && selected.key === key ? " active" : "";
+        const className = `incident-item priority-${priority}${active}`;
+        if (row.node.className !== className) row.node.className = className;
+        const inPlace = row.node.parentNode === list && row.node.previousElementSibling === previous && (previous || list.firstElementChild === row.node);
+        if (!inPlace) list.appendChild(row.node);
+        previous = row.node;
+      }
     }
+    let ownUsername = "";
+    let panicSignature = "";
+    const knownPanics = new Set();
+    function renderPanics(panics) {
+      const banner = byId("panicBanner");
+      const signature = JSON.stringify(panics.map((panic) => [panic.username, panic.callsign]));
+      if (signature === panicSignature) return;
+      panicSignature = signature;
+      const keys = new Set(panics.map((panic) => panic.username));
+      for (const panic of panics) {
+        if (knownPanics.has(panic.username)) continue;
+        showToast(`PANIC · ${panic.callsign} (${panic.username}) needs immediate assistance.`, "error");
+        const mapElement = byId("map");
+        mapElement.classList.remove("panic-flash");
+        void mapElement.offsetWidth;
+        mapElement.classList.add("panic-flash");
+        if (map) map.setView(markerPosition(panic), Math.max(map.getZoom(), 1), { animate: true });
+      }
+      knownPanics.clear();
+      keys.forEach((key) => knownPanics.add(key));
+      banner.hidden = !panics.length;
+      banner.innerHTML = panics.map((panic) => `<div class="panic-item"><img class="heading-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt=""><span>Panic · ${escapeHtml(panic.callsign)} · ${escapeHtml(panic.username)}</span><button type="button" data-panic-locate="${escapeHtml(panic.username)}">Locate</button><button type="button" data-panic-clear="${escapeHtml(panic.username)}">Clear</button></div>`).join("");
+    }
+    byId("panicBanner").addEventListener("click", async (event) => {
+      const target = event.target.closest ? event.target.closest("button") : event.target;
+      const locate = target?.dataset?.panicLocate;
+      const clear = target?.dataset?.panicClear;
+      if (locate) {
+        const panic = lastUnits.find((unit) => unit.username === locate);
+        if (panic && map) map.setView(markerPosition(panic), Math.max(map.getZoom(), 1), { animate: true });
+      } else if (clear) {
+        target.disabled = true;
+        try {
+          const response = await fetch("/api/cad/panic/clear", {
+            method: "POST", credentials: "same-origin", cache: "no-store",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: clear }),
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || "The panic could not be cleared.");
+          showToast("Panic cleared.", "success");
+          clearTimeout(pollTimer);
+          poll();
+        } catch (error) {
+          showToast(error.message || "The panic could not be cleared.", "error");
+          target.disabled = false;
+        }
+      }
+    });
     function renderData(data) {
       lastUnits = data.units || [];
       lastCalls = data.calls || [];
+      ownUsername = String(data.own_username || "");
       activeDepartment = DEPARTMENT_IDS.includes(data.department) ? data.department : "";
       const logo = byId("departmentLogo");
       if (activeDepartment) logo.src = `/assets/cad/${activeDepartment}.png`;
@@ -1409,6 +1582,7 @@
       byId("highCount").textContent = lastCalls.filter((call) => String(call.priority).toLowerCase() === "high").length;
       byId("updatedAt").textContent = `Updated ${new Date(data.updated_at * 1000).toLocaleTimeString()}`;
       renderIncidentQueue(lastCalls);
+      renderPanics(data.panics || []);
       updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
       updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
       updateNavigation(data);
@@ -1418,14 +1592,10 @@
         else { selected = null; showEmptyDetail(); }
       }
     }
-    function renderCallDetailOnly(call) {
-      byId("detailHeading").textContent = `CALL ${call.call_number}`;
-      const priority = String(call.priority || "medium").toLowerCase();
-      byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0;color:var(--red)">!</div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>`;
-    }
     function showEmptyDetail() {
       byId("detailHeading").textContent = "UNIT / CALL DETAIL";
       byId("followState").textContent = "No selection";
+      callDetailSignature = "";
       byId("detailContent").innerHTML = '<div class="empty-state"><span class="empty-glyph">+</span><strong>Nothing selected</strong><p>Select a unit or call marker to open its live detail panel.</p></div>';
     }
     async function checkHealth() {
@@ -1484,7 +1654,6 @@
         if (window.L) {
           startMap();
           renderData(data);
-          if (!calibrationLoaded && !calibrationLoading) loadMapCalibration();
         } else {
           showError("Map library could not load. Check the browser network connection and reload.", "map");
         }
@@ -1529,101 +1698,91 @@
       if (!response.ok) throw new Error(data.error || "The records service is unavailable.");
       return data;
     }
-    function applyMapCalibration(calibration) {
-      const previousTransform = mapTransform;
-      if (calibration) {
-        mapTransform = calibration;
-        byId("calibrationWarning").textContent = "Map calibrated from shared reference points. Verify locations in game.";
-      } else {
-        mapTransform = automaticMapTransform;
-        byId("calibrationWarning").textContent = "Automatic summer map alignment is approximate; verify locations in game.";
+    function customizeSelect(select) {
+      if (select.dataset.custom) return;
+      select.dataset.custom = "1";
+      const wrap = document.createElement("div");
+      wrap.className = "select-wrap";
+      select.parentNode.insertBefore(wrap, select);
+      wrap.appendChild(select);
+      select.classList.add("select-native");
+      select.tabIndex = -1;
+      select.setAttribute("aria-hidden", "true");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "select-button";
+      button.setAttribute("aria-haspopup", "listbox");
+      const label = document.createElement("span");
+      button.appendChild(label);
+      const list = document.createElement("div");
+      list.className = "select-list";
+      list.setAttribute("role", "listbox");
+      list.hidden = true;
+      wrap.append(button, list);
+      let active = -1;
+      const close = () => { list.hidden = true; wrap.classList.remove("open"); button.setAttribute("aria-expanded", "false"); };
+      const highlight = (index) => {
+        const items = [...list.children];
+        if (!items.length) return;
+        active = (index + items.length) % items.length;
+        items.forEach((item, position) => item.classList.toggle("active", position === active));
+        items[active].scrollIntoView({ block: "nearest" });
+      };
+      const choose = (index) => {
+        const option = select.options[index];
+        if (!option || option.disabled) return;
+        const changed = select.selectedIndex !== index;
+        select.selectedIndex = index;
+        render();
+        close();
+        button.focus();
+        if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      function render() {
+        label.textContent = select.selectedOptions[0]?.textContent || "";
+        button.disabled = select.disabled;
+        list.replaceChildren(...[...select.options].map((option, index) => {
+          const item = document.createElement("div");
+          item.className = "select-option";
+          item.setAttribute("role", "option");
+          item.setAttribute("aria-selected", String(index === select.selectedIndex));
+          item.textContent = option.textContent;
+          item.addEventListener("mousedown", (event) => { event.preventDefault(); choose(index); });
+          return item;
+        }));
       }
-      if (map && ["x_scale", "x_offset", "z_scale", "z_offset"].some((key) => previousTransform[key] !== mapTransform[key])) {
-        updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit", true);
-        updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
-        if (routeLine && routePoints) routeLine.setLatLngs(routePoints.map(markerPosition));
-      }
-    }
-    async function loadMapCalibration() {
-      calibrationLoading = true;
-      const revision = calibrationRevision;
-      try {
-        const data = await recordsRequest("/api/cad/map-calibration");
-        if (revision !== calibrationRevision) return;
-        applyMapCalibration(data.calibration || null);
-        calibrationLoaded = true;
-        showError("", "map");
-      } catch (error) {
-        showError(error.message || "Map calibration could not be loaded.", "map");
-      } finally {
-        calibrationLoading = false;
-      }
-    }
-    byId("calibrateButton").addEventListener("click", () => {
-      byId("calibrationPanel").hidden = false;
-      calibrationPoints = [null, null];
-      pickingPoint = null;
-      byId("calibrationStatus").textContent = "Enter coordinates and pick both map locations.";
-      setTimeout(() => map.invalidateSize(), 50);
-    });
-    [1, 2].forEach((number) => byId(`pickPoint${number}`).addEventListener("click", () => {
-      pickingPoint = number - 1;
-      byId("calibrationStatus").textContent = `Click the map at point ${number}.`;
-    }));
-    byId("cancelCalibration").addEventListener("click", () => {
-      pickingPoint = null;
-      byId("calibrationPanel").hidden = true;
-      setTimeout(() => map.invalidateSize(), 50);
-    });
-    byId("saveCalibration").addEventListener("click", async () => {
-      const points = [1, 2].map((number) => {
-        const x = byId(`calX${number}`).value;
-        const z = byId(`calZ${number}`).value;
-        return x !== "" && z !== "" && calibrationPoints[number - 1]
-          ? { x: Number(x), z: Number(z), ...calibrationPoints[number - 1] } : null;
+      const open = () => {
+        if (select.disabled) return;
+        document.querySelectorAll(".select-wrap.open .select-button").forEach((other) => { if (other !== button) other.click(); });
+        render();
+        list.hidden = false;
+        wrap.classList.add("open");
+        button.setAttribute("aria-expanded", "true");
+        highlight(Math.max(select.selectedIndex, 0));
+      };
+      button.addEventListener("click", () => (list.hidden ? open() : close()));
+      button.addEventListener("keydown", (event) => {
+        const isOpen = !list.hidden;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          if (!isOpen) open(); else highlight(active + (event.key === "ArrowDown" ? 1 : -1));
+        } else if ((event.key === "Enter" || event.key === " ") && isOpen) {
+          event.preventDefault();
+          choose(active);
+        } else if (event.key === "Escape" && isOpen) {
+          event.stopPropagation();
+          close();
+        } else if (event.key === "Tab") close();
       });
-      if (points.some((point) => point === null)) {
-        byId("calibrationStatus").textContent = "Enter both coordinates and pick both map locations.";
-        return;
-      }
-      byId("saveCalibration").disabled = true;
-      try {
-        const data = await recordsRequest("/api/cad/map-calibration", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points }),
-        });
-        calibrationRevision += 1;
-        setFollowing(false);
-        applyMapCalibration(data.calibration);
-        calibrationLoaded = true;
-        pickingPoint = null;
-        byId("calibrationPanel").hidden = true;
-        showToast("Shared map calibration saved.", "success");
-        setTimeout(() => map.invalidateSize(), 50);
-      } catch (error) {
-        byId("calibrationStatus").textContent = error.message || "Calibration could not be saved.";
-      } finally {
-        byId("saveCalibration").disabled = false;
-      }
-    });
-    byId("resetCalibration").addEventListener("click", async () => {
-      if (!window.confirm("Remove the shared manual calibration and use the automatic summer map alignment?")) return;
-      byId("resetCalibration").disabled = true;
-      try {
-        await recordsRequest("/api/cad/map-calibration", { method: "DELETE" });
-        calibrationRevision += 1;
-        setFollowing(false);
-        applyMapCalibration(null);
-        calibrationLoaded = true;
-        pickingPoint = null;
-        byId("calibrationPanel").hidden = true;
-        showToast("Automatic map alignment restored.", "success");
-        setTimeout(() => map.invalidateSize(), 50);
-      } catch (error) {
-        byId("calibrationStatus").textContent = error.message || "Calibration could not be reset.";
-      } finally {
-        byId("resetCalibration").disabled = false;
-      }
-    });
+      document.addEventListener("click", (event) => { if (!wrap.contains(event.target)) close(); });
+      new MutationObserver(render).observe(select, { childList: true, attributes: true, attributeFilter: ["disabled"] });
+      select.form?.addEventListener("reset", () => setTimeout(render));
+      const valueProperty = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
+      Object.defineProperty(select, "value", { get() { return valueProperty.get.call(select); }, set(value) { valueProperty.set.call(select, value); render(); } });
+      render();
+    }
+    // The native menu is replaced with a themed one wherever a browser DOM is available.
+    if (typeof MutationObserver !== "undefined") document.querySelectorAll("select").forEach(customizeSelect);
     function closeRecords() {
       recordsGeneration += 1;
       byId("recordsOverlay").hidden = true;
@@ -1635,6 +1794,7 @@
       lookupData = null;
       chosenMugshot = null;
     }
+    function isCivilian(player) { return String(player.team || "").trim().toLowerCase() === "civilian"; }
     async function openRecords(view) {
       const generation = ++recordsGeneration;
       byId("recordsOverlay").hidden = false;
@@ -1643,7 +1803,7 @@
       byId("reportsView").hidden = true;
       byId("unitLogsView").hidden = true;
       byId("ncicHelp").hidden = false;
-      byId("recordsTitle").textContent = view === "lookup" ? "NCIC lookup" : "New log";
+      byId("recordsTitle").textContent = view === "lookup" ? "NCIC lookup" : "Create log";
       byId("recordsStatus").textContent = "Loading in-game players…";
       byId("lookupResult").innerHTML = "";
       byId("recordHistory").innerHTML = "";
@@ -1659,7 +1819,10 @@
         roster = data;
         const options = roster.players.map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
         byId("lookupSuspect").innerHTML = `<option value="">Select an in-game player</option>${options}`;
-        byId("recordSuspect").innerHTML = `<option value="">Select an in-game player</option>${options}`;
+        const civilians = roster.players
+          .filter(isCivilian)
+          .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+        byId("recordSuspect").innerHTML = `<option value="">Select a civilian</option>${civilians}`;
         byId("secondaryOfficer").innerHTML = '<option value="">None</option>' + roster.players
           .filter((player) => player.officer && player.id !== roster.own_id)
           .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
@@ -1956,7 +2119,6 @@
     checkHealth();
     loadHeroPhotos();
     setInterval(checkHealth, 15000);
-    setInterval(() => { if (!app.hidden && !calibrationLoading) loadMapCalibration(); }, 60000);
     fetch("/api/cad/config", { credentials: "same-origin" })
       .then((response) => response.ok ? response.json() : null)
       .then((config) => {

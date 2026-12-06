@@ -122,7 +122,7 @@ async def cad_discord_logo(request):
 
 async def cad_emoji(request):
     name = request.match_info["name"]
-    allowed = {"13860-house.png", "91221-members.png", "56721-map.png", "962321-maparrow.png", "87006-pen.png", "45954-zoomglass.png", "401776-book.png"}
+    allowed = {item.name for item in (BASE_DIR / "assets" / "cad" / "emojis").glob("*.png")}
     if name not in allowed:
         raise web.HTTPNotFound()
     return web.FileResponse(BASE_DIR / "assets" / "cad" / "emojis" / name)
@@ -550,10 +550,32 @@ a{{display:inline-flex;align-items:center;height:42px;padding:0 20px;border-radi
 </style></head><body><main class="card"><div class="code">{code}</div><div class="label">{label}</div><h1>{title}</h1><p>{detail}</p><div class="actions"><a href="/">Return to CAD</a><a href="javascript:location.reload()">Retry</a></div></main></body></html>"""
 
 
+async def cad_action(request, path, field):
+    session, error = department_session(request)
+    if error:
+        return error
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        return web.json_response({"error": "Invalid request."}, status=400)
+    value = str(body.get(field) or "").strip()[:128] if isinstance(body, dict) else ""
+    if not value:
+        return web.json_response({"error": "Invalid request."}, status=400)
+    return await proxy_api(request, path, {"discord_id": session["id"], "department": session["department"], field: value})
+
+
+async def cad_enroute(request):
+    return await cad_action(request, "/api/internal/cad/enroute", "call_number")
+
+
+async def cad_panic_clear(request):
+    return await cad_action(request, "/api/internal/cad/panic-clear", "username")
+
+
 @web.middleware
 async def cad_error_middleware(request, handler):
     try:
-        if (request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path in {"/api/cad/map-calibration", "/api/cad/reports"})) or (request.method == "DELETE" and request.path == "/api/cad/map-calibration"):
+        if (request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path in {"/api/cad/map-calibration", "/api/cad/reports", "/api/cad/enroute", "/api/cad/panic/clear"})) or (request.method == "DELETE" and request.path == "/api/cad/map-calibration"):
             origin = request.headers.get("Origin")
             if origin:
                 parsed = urlsplit(origin)
@@ -597,6 +619,8 @@ def create_app():
     app.router.add_get("/api/cad/departments", cad_departments)
     app.router.add_post("/api/cad/department", cad_select_department)
     app.router.add_get("/api/cad/live", cad_live)
+    app.router.add_post("/api/cad/enroute", cad_enroute)
+    app.router.add_post("/api/cad/panic/clear", cad_panic_clear)
     app.router.add_get("/api/cad/unit-profile", cad_unit_profile)
     app.router.add_get("/api/cad/unit-logs", cad_unit_logs)
     app.router.add_get("/api/cad/roster", cad_roster)

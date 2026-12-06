@@ -181,6 +181,75 @@ class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await bot.cad_internal_authorize(request)).status, 403)
 
 
+class CadUnitStatusTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        bot._cad_panics.clear()
+        bot._cad_unavailable_units.clear()
+
+    def test_status_commands_are_parsed_from_webhook_events(self):
+        self.assertEqual(bot.parse_cad_status_command({"Command": ";panic", "Player": "Officer:12"}), ("panic", "Officer", "12"))
+        self.assertEqual(bot.parse_cad_status_command({"Type": "Custom"}, {"content": ";Busy now", "Author": {"Name": "A", "Id": 5}}), ("unavailable", "A", "5"))
+        self.assertIsNone(bot.parse_cad_status_command({"Command": ";kick", "Player": "Officer:12"}))
+        self.assertIsNone(bot.parse_cad_status_command({"Command": "panic", "Player": "Officer:12"}))
+
+    async def test_commands_and_live_calls_drive_unit_status_and_panics(self):
+        players = [
+            {"Player": "Medic:1", "Team": "Fire & Rescue", "Callsign": "M1", "Location": {"LocationX": 1, "LocationZ": 2}},
+            {"Player": "Busy:2", "Team": "Fire & Rescue", "Callsign": "M2", "Location": {"LocationX": 3, "LocationZ": 4}},
+            {"Player": "Free:3", "Team": "Fire & Rescue", "Callsign": "M3", "Location": {"LocationX": 5, "LocationZ": 6}},
+            {"Player": "Cop:4", "Team": "Police", "Callsign": "P1", "Location": {"LocationX": 7, "LocationZ": 8}},
+        ]
+        live = [{"Team": "Fire & Rescue", "CallNumber": 9, "Position": [500, 500], "Players": [1]}]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={}))
+        with patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, live))):
+            self.assertTrue(await bot.apply_cad_status_command("unavailable", "Busy", ""))
+            self.assertTrue(await bot.apply_cad_status_command("panic", "", "3"))
+            self.assertTrue(await bot.apply_cad_status_command("panic", "Cop", ""))
+            self.assertFalse(await bot.apply_cad_status_command("panic", "Nobody", ""))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", players[0], players, live), None))
+        ), patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, live))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": []}
+        ), patch.object(bot.main_bot, "tracked_calls", {}):
+            result = json.loads((await bot.cad_internal_live(request)).text)
+        statuses = {unit["username"]: (unit["status"], unit["call_number"]) for unit in result["units"]}
+        self.assertEqual(statuses, {"Medic": ("enroute", "9"), "Busy": ("unavailable", None), "Free": ("panic", None)})
+        self.assertEqual([panic["username"] for panic in result["panics"]], ["Free"])
+
+    async def test_enroute_endpoint_registers_responder_for_matching_department_only(self):
+        player = {"Player": "Medic:1", "Team": "Fire & Rescue", "Callsign": "M1"}
+        tracked = {"call_number": "9", "departments": ["fire"], "responders": {}}
+        other = {"call_number": "10", "departments": ["dot"], "responders": {}}
+        calls = {"a": tracked, "b": other}
+        def request(number):
+            return SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire", "call_number": number}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], []), None))
+        ), patch.object(bot.main_bot, "tracked_calls", calls), patch.object(bot, "save_dispatch_calls", return_value=True), patch.object(
+            bot.main_bot, "refresh_call_messages", new=AsyncMock()
+        ):
+            self.assertEqual((await bot.cad_internal_enroute(request("10"))).status, 404)
+            self.assertEqual((await bot.cad_internal_enroute(request("9"))).status, 200)
+            self.assertEqual((await bot.cad_internal_enroute(request("9"))).status, 409)
+        self.assertEqual(tracked["responders"]["42"]["callsign"], "M1")
+        self.assertEqual(other["responders"], {})
+
+    async def test_panic_clear_is_scoped_to_the_viewers_department(self):
+        bot._cad_panics["cop"] = {"username": "Cop", "department": "cbsa", "at": time.time()}
+        player = {"Player": "Medic:1", "Team": "Fire & Rescue"}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire", "username": "Cop"}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], []), None))
+        ):
+            self.assertEqual((await bot.cad_internal_panic_clear(request)).status, 404)
+        self.assertIn("cop", bot._cad_panics)
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("cbsa", player, [player], []), None))
+        ):
+            self.assertEqual((await bot.cad_internal_panic_clear(request)).status, 200)
+        self.assertNotIn("cop", bot._cad_panics)
+
+
 class RtoStrikeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.member_id = 987654321

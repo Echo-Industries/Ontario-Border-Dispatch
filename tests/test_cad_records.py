@@ -27,6 +27,13 @@ def player(player_id, username, **values):
 
 
 class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
+    def test_logs_cannot_target_department_members(self):
+        players = [player("1", "Officer"), player("3", "Backup"), player("2", "Civ", team="Civilian", officer=False, cad_department=None)]
+        with self.assertRaisesRegex(cad_records.RecordError, "civilians"):
+            cad_records.prepare_record({"type": "warrant", "suspect_id": "3", "reason": "x", "risk": "low"}, players, "1", "cbsa")
+        record = cad_records.prepare_record({"type": "warrant", "suspect_id": "2", "reason": "x", "risk": "low"}, players, "1", "cbsa")[0]
+        self.assertEqual(record["suspect_id"], "2")
+
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)

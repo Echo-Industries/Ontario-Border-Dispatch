@@ -18,7 +18,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
       addEventListener(type, handler) { this.listeners[type] = handler; }, setAttribute() {},
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
-      appendChild(item) { this.children.push(item); return item; },
+      appendChild(item) { this.children = this.children.filter((child) => child !== item); this.children.push(item); item.parentNode = this; return item; },
       querySelector(selector) { return selector === ".no-calls" && this.innerHTML.includes('class="empty-state no-calls"') ? {} : null; },
       querySelectorAll() { return []; }, reset() {},
       });
@@ -236,27 +236,6 @@ test("a late road download cannot restore a route after access is revoked", asyn
   assert.equal(page.element("navigationStatus").hidden, true);
 });
 
-test("map calibration reprojects the active route", async () => {
-  const live = { status: 200, data: { user: { name: "Dispatcher" }, own_username: "Officer", department: "cbsa",
-    department_label: "CBSA", units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0 }],
-    calls: [], updated_at: 1, navigation: { id: "uuid", call_number: "7", destination: { x: 300, z: 300 }, arrival_radius: 100 } } };
-  const navigation = { createGraph: () => ({}), route: (_graph, start, end) => ({ points: [start, end], startGap: 0, endGap: 0 }) };
-  const calibration = { x_scale: 2, x_offset: 10, z_scale: -2, z_offset: 20 };
-  const page = await loadPage(live, "", [], { navigation, responses: {
-    "/assets/cad/navigation/roads-summer.json": { status: 200, data: {} },
-    "/api/cad/map-calibration": (options) => ({ status: 200, data: { calibration: options.method === "POST" ? calibration : null } }),
-  } });
-  page.element("calibrateButton").listeners.click();
-  for (const [id, value] of [["calX1", "-500"], ["calZ1", "-800"], ["calX2", "500"], ["calZ2", "800"]]) page.element(id).value = value;
-  page.element("pickPoint1").listeners.click();
-  page.map.handlers.click({ latlng: { lng: -990, lat: 1620 } });
-  page.element("pickPoint2").listeners.click();
-  page.map.handlers.click({ latlng: { lng: 1010, lat: -1580 } });
-  await page.element("saveCalibration").listeners.click();
-  assert.deepEqual(Array.from(page.lines[0].points[0]), [20, 10]);
-  assert.deepEqual(Array.from(page.lines[0].points[1]), [-580, 610]);
-});
-
 test("fire and DOT show department logos and their report workflows", async () => {
   for (const [department, reportType, label] of [["fire", "medical", "Medical report"], ["dot", "maintenance", "Maintenance report"]]) {
     const page = await loadPage({ status: 200, data: { user: { name: "Dispatcher" }, department, department_label: department, units: [], calls: [], updated_at: 1 } }, "", [], {
@@ -324,29 +303,6 @@ test("removing a unit cancels its pending animation", async () => {
   live.data.units = [];
   await page.timers[page.timers.length - 1]();
   assert.equal(page.frames.size, 0);
-});
-
-test("changing calibration cancels motion and immediately reprojects the latest position", async () => {
-  const live = { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA",
-    units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 25, z: 50 }], calls: [], updated_at: 1 } };
-  const calibration = { x_scale: 2, x_offset: 10, z_scale: -2, z_offset: 20 };
-  const page = await loadPage(live, "", [], {
-    responses: { "/api/cad/map-calibration": (options) => ({ status: 200, data: { calibration: options.method === "POST" ? calibration : null } }) },
-  });
-  live.data.units = [{ ...live.data.units[0], x: 100, z: 200 }];
-  await page.timers[page.timers.length - 1]();
-  page.advanceFrame(500);
-  page.element("calibrateButton").listeners.click();
-  for (const [id, value] of [["calX1", "-500"], ["calZ1", "-800"], ["calX2", "500"], ["calZ2", "800"]]) page.element(id).value = value;
-  page.element("pickPoint1").listeners.click();
-  page.map.handlers.click({ latlng: { lng: -990, lat: 1620 } });
-  page.element("pickPoint2").listeners.click();
-  page.map.handlers.click({ latlng: { lng: 1010, lat: -1580 } });
-  await page.element("saveCalibration").listeners.click();
-  assert.equal(page.frames.size, 0);
-  assert.deepEqual(Array.from(page.markers[0].position), [-380, 210]);
-  page.advanceFrame(1000);
-  assert.deepEqual(Array.from(page.markers[0].position), [-380, 210]);
 });
 
 test("home opens the chooser and does not resume live polling", async () => {
@@ -452,32 +408,6 @@ test("record form pulls vehicle and plate, requires confirmation, and preserves 
   assert.match(page.element("recordsStatus").textContent, /BOLO0000001/);
 });
 
-test("map calibration saves two references and moves markers with the resulting transform", async () => {
-  const live = { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA",
-    units: [{ username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 25, z: 50 }], calls: [], updated_at: 1 } };
-  const calibration = { x_scale: 2, x_offset: 10, z_scale: -2, z_offset: 20 };
-  const page = await loadPage(live, "", [], {
-    responses: { "/api/cad/map-calibration": (options) => ({ status: 200, data: { calibration: options.method === "POST" ? calibration : null } }) },
-  });
-  page.element("calibrateButton").listeners.click();
-  for (const [id, value] of [["calX1", "-500"], ["calZ1", "-800"], ["calX2", "500"], ["calZ2", "800"]]) page.element(id).value = value;
-  page.element("pickPoint1").listeners.click();
-  page.map.handlers.click({ latlng: { lng: -990, lat: 1620 } });
-  page.element("pickPoint2").listeners.click();
-  page.map.handlers.click({ latlng: { lng: 1010, lat: -1580 } });
-  await page.element("saveCalibration").listeners.click();
-  const post = page.requests.find((item) => item.url === "/api/cad/map-calibration" && item.options.method === "POST");
-  assert.deepEqual(JSON.parse(post.options.body).points, [
-    { x: -500, z: -800, map_x: -990, map_y: 1620 }, { x: 500, z: 800, map_x: 1010, map_y: -1580 },
-  ]);
-  assert.deepEqual(Array.from(page.markers[0].position), [-80, 60]);
-  assert.match(page.element("calibrationWarning").textContent, /calibrated/);
-  await page.element("resetCalibration").listeners.click();
-  assert.equal(page.requests.find((item) => item.url === "/api/cad/map-calibration" && item.options.method === "DELETE").options.method, "DELETE");
-  assert.deepEqual(Array.from(page.markers[0].position), [2627.5, -2652.5]);
-  assert.match(page.element("calibrationWarning").textContent, /Automatic/);
-});
-
 test("temporary feed errors remain visible and are retried", async () => {
   const page = await loadPage({ status: 503, data: { error: "CAD service credentials were rejected." } });
   assert.deepEqual(toastMessages(page), ["CAD service credentials were rejected."]);
@@ -570,4 +500,80 @@ test("a denied department selection stays on the chooser with the server message
   assert.deepEqual(toastMessages(page), ["Missing department role."]);
   assert.equal(page.element("cadApp").hidden, true);
   assert.equal(page.element("departmentPicker").hidden, false);
+});
+
+test("calibration controls and attribution legends are gone", () => {
+  for (const removed of ["calibrateButton", "calibrationPanel", "calibrationWarning", "Road data", "approximate; verify locations"]) assert.equal(html.includes(removed), false, removed);
+});
+
+test("queue rows persist between polls and unit rings follow MDT status", async () => {
+  const unit = { username: "Officer", callsign: "A", team: "Police", vehicle: "Car", x: 0, z: 0, status: "available" };
+  const call = { call_number: "7", priority: "high", caller: "C", location: "Main", details: "Fire", x: 1, z: 1 };
+  const live = { status: 200, data: { user: { name: "D" }, own_username: "Officer", department_label: "CBSA", units: [unit], calls: [call], updated_at: 1 } };
+  const page = await loadPage(live);
+  const list = page.element("incidentList");
+  const row = list.children[0];
+  assert.equal(list.children.length, 1);
+  live.data.calls = [{ ...call }];
+  await page.timers[page.timers.length - 1]();
+  assert.equal(list.children.length, 1);
+  assert.equal(list.children[0], row);
+  assert.match(page.markers[0].options.icon.html, /status-available/);
+  live.data.units = [{ ...unit, status: "enroute", call_number: "7" }];
+  page.markers[0].getElement = () => ({ querySelector: () => ({ classList: { remove() {}, add: (name) => { page.markers[0].added = name; } } }) });
+  await page.timers[page.timers.length - 1]();
+  assert.equal(page.markers[0].added, "status-enroute");
+});
+
+test("selecting a call offers Enroute and posts the call number", async () => {
+  const call = { call_number: "7", priority: "high", caller: "C", location: "Main", details: "Fire", x: 1, z: 1 };
+  const live = { status: 200, data: { user: { name: "D" }, own_username: "Officer", department_label: "CBSA", units: [], calls: [call], updated_at: 1 } };
+  const page = await loadPage(live, "", [], { responses: { "/api/cad/enroute": { status: 200, data: { ok: true } } } });
+  page.markers.find((marker) => marker.cadItem?.call_number === "7").handlers.click();
+  assert.match(page.element("detailContent").innerHTML, />Enroute</);
+  await page.element("enrouteButton").listeners.click();
+  const post = page.requests.find((item) => item.url === "/api/cad/enroute");
+  assert.deepEqual(JSON.parse(post.options.body), { call_number: "7" });
+  assert.match(toastMessages(page).join(), /Enroute to call 7/);
+});
+
+test("panics raise one alert, show a banner and can be cleared", async () => {
+  const panic = { username: "Officer", callsign: "A", x: 5, z: 6, at: 1 };
+  const live = { status: 200, data: { user: { name: "D" }, department_label: "CBSA", units: [], calls: [], panics: [panic], updated_at: 1 } };
+  const page = await loadPage(live, "", [], { responses: { "/api/cad/panic/clear": { status: 200, data: { ok: true } } } });
+  assert.equal(page.element("panicBanner").hidden, false);
+  assert.equal(toastMessages(page).filter((message) => message.startsWith("PANIC")).length, 1);
+  await page.timers[page.timers.length - 1]();
+  assert.equal(toastMessages(page).filter((message) => message.startsWith("PANIC")).length, 1);
+  await page.element("panicBanner").listeners.click({ target: { dataset: { panicClear: "Officer" } } });
+  assert.deepEqual(JSON.parse(page.requests.find((item) => item.url === "/api/cad/panic/clear").options.body), { username: "Officer" });
+});
+
+test("every department uses the same Create log button and the form submit is separated from fields", () => {
+  const button = (id) => html.match(new RegExp(`<button class="records-button" id="${id}"[^>]*>([\\s\\S]*?)</button>`))[1].replace(/\s+/g, " ").trim();
+  assert.equal(button("openRecord"), button("openReports"));
+  assert.match(button("openRecord"), /87006-pen\.png.*Create log$/);
+  assert.match(html, /<div class="form-actions"><button class="records-button" id="saveRecord"/);
+  assert.match(html, /\.records-form \{ display: grid; gap: 14px; \}/);
+  assert.match(html, /\.records-form\[hidden\] \{ display: none; \}/);
+});
+
+test("log suspects offer only civilians while NCIC lookup keeps everyone", async () => {
+  const players = [
+    { id: "1", username: "Cop", team: "Police", officer: true }, { id: "2", username: "Medic", team: "Fire", officer: false },
+    { id: "3", username: "Civ", team: "Civilian", officer: false },
+  ];
+  const live = { status: 200, data: { user: { name: "D" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } };
+  const page = await loadPage(live, "", [], { responses: { "/api/cad/roster": { status: 200, data: { players, own_id: "1" } } } });
+  await page.element("openRecord").listeners.click();
+  const suspects = page.element("recordSuspect").innerHTML;
+  assert.match(suspects, /Civ/);
+  assert.doesNotMatch(suspects, /Cop|Medic/);
+  assert.match(page.element("lookupSuspect").innerHTML, /Cop/);
+});
+
+test("native selects are replaced by themed menus", () => {
+  assert.match(html, /function customizeSelect\(select\)/);
+  assert.match(html, /\.select-native \{ position: absolute/);
+  assert.match(html, /document\.querySelectorAll\("select"\)\.forEach\(customizeSelect\)/);
 });

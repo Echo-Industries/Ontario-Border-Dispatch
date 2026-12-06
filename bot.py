@@ -110,6 +110,14 @@ _cad_emergency_snapshot = {"ts": 0.0, "calls": [], "available": True}
 _cad_snapshot_lock = asyncio.Lock()
 EMERGENCY_TEAMS = ["police", "sheriff", "fire", "rescue", "transportation", "dot"]
 ON_SCENE_RADIUS = 100
+PANIC_EXPIRY_SECONDS = 3600
+# ER:LC's API exposes no MDT status or panic; both are reported by in-game ";" commands through the event webhook.
+_cad_unavailable_units = {}
+_cad_panics = {}
+CAD_STATUS_COMMANDS = {
+    "panic": "panic", "clearpanic": "clear_panic", "unpanic": "clear_panic",
+    "unavailable": "unavailable", "busy": "unavailable", "available": "available", "avail": "available",
+}
 # Gives the ER:LC webhook time to deliver a call before polling posts it, avoiding duplicates.
 CALL_POLL_GRACE_SECONDS = 20
 # How long a completed call stays tracked while its Discord messages are refreshed before it is dropped.
@@ -2755,7 +2763,11 @@ async def handle_erlc_webhook(request):
                     logger.error("ER:LC webhook event skipped: event_ref=%s reason=data_not_an_object", event_ref)
                     continue
 
-                if event_type == "Call911" or "Caller" in payload:
+                command = None if event_type == "Call911" else parse_cad_status_command(event_payload, payload)
+                if command:
+                    applied = await apply_cad_status_command(*command)
+                    logger.info("ER:LC CAD status command handled: event_ref=%s action=%s applied=%s", event_ref, command[0], applied)
+                elif event_type == "Call911" or "Caller" in payload:
                     logger.info("ER:LC call event recognized: event_ref=%s payload_keys=%s", event_ref, sorted(payload.keys()))
                     await handle_911_event(payload, event_ref=event_ref)
                 else:
@@ -3032,6 +3044,7 @@ async def cad_live_data(request):
     emergency_snapshot = await cad_fetch_live_snapshot()
     emergency_calls = emergency_snapshot[1] if emergency_snapshot else []
     units = []
+    unit_players = []
     for player in players:
         if cad_department_for_player_team(player.get("Team")) != department:
             continue
@@ -3179,6 +3192,108 @@ async def cad_internal_authorize(request):
     return web.json_response({"authorized": True, "own_username": parse_player_name(own_player)}, headers={"Cache-Control": "no-store"})
 
 
+def parse_cad_status_command(*payloads):
+    """Extracts (action, name, roblox_id) from a ';' custom-command webhook event, or None."""
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        text = next((payload[key].strip() for key in ("Command", "command", "Message", "message", "Content", "content", "Text", "text")
+                     if isinstance(payload.get(key), str) and payload[key].strip().startswith(";")), "")
+        parts = text[1:].split(None, 1)
+        action = CAD_STATUS_COMMANDS.get(parts[0].casefold()) if parts else None
+        if not action:
+            continue
+        identity = next((payload[key] for key in ("Player", "Author", "Username", "User", "Sender", "Origin") if payload.get(key)), None)
+        if isinstance(identity, dict):
+            name = str(identity.get("Name") or identity.get("Username") or "")
+            roblox_id = str(identity.get("Id") or identity.get("UserId") or "")
+        else:
+            name, _, roblox_id = str(identity or "").partition(":")
+        if name.strip() or roblox_id.strip():
+            return action, name.strip(), roblox_id.strip()
+    return None
+
+
+async def apply_cad_status_command(action, name, roblox_id):
+    """Records an in-game MDT status/panic command for a live CAD-department player."""
+    snapshot = await cad_fetch_live_snapshot()
+    players = snapshot[0] if snapshot else []
+    wanted = normalize_player_name(name)
+    player = next((item for item in players if (roblox_id and parse_player_id(item) == roblox_id)
+                   or (wanted and normalize_player_name(parse_player_name(item)) == wanted)), None)
+    if player is None:
+        return False
+    department = cad_department_for_player_team(player.get("Team"))
+    if not department:
+        return False
+    key = normalize_player_name(parse_player_name(player))
+    if action == "unavailable":
+        _cad_unavailable_units[key] = time.time()
+    elif action == "available":
+        _cad_unavailable_units.pop(key, None)
+    elif action == "panic":
+        _cad_panics[key] = {"username": parse_player_name(player), "department": department, "at": time.time()}
+    elif action == "clear_panic":
+        _cad_panics.pop(key, None)
+    return True
+
+
+def cad_enroute_map(live_calls, dispatch_department):
+    """Maps a unit (normalized username or 'id:<roblox id>') to the call it is responding to."""
+    mapping = {}
+    for tracked in main_bot.tracked_calls.values():
+        if tracked.get("completed") or dispatch_department not in tracked.get("departments", []):
+            continue
+        number = str(tracked.get("call_number") or "")
+        if not number:
+            continue
+        for discord_id, responder in tracked.get("responders", {}).items():
+            linked = _links.get(str(discord_id))
+            if linked and isinstance(responder, dict) and responder.get("department") == dispatch_department:
+                mapping[normalize_player_name(linked)] = {"call_number": number, "on_scene": bool(responder.get("on_scene"))}
+                if str(linked).strip().isdigit():
+                    mapping[f"id:{str(linked).strip()}"] = mapping[normalize_player_name(linked)]
+    for call in live_calls:
+        if not isinstance(call, dict) or call.get("CallNumber") is None or not isinstance(call.get("Players"), list):
+            continue
+        if department_for_player_team(call.get("Department") or call.get("Team") or "") != dispatch_department:
+            continue
+        for roblox_id in call["Players"]:
+            mapping.setdefault(f"id:{roblox_id}", {"call_number": str(call["CallNumber"]), "on_scene": False, "position": call.get("Position")})
+    return mapping
+
+
+def cad_unit_status(player, position, enroute):
+    """Returns (status, call_number); precedence: panic, on_scene, enroute, unavailable, available."""
+    key = normalize_player_name(parse_player_name(player))
+    entry = enroute.get(key) or enroute.get(f"id:{parse_player_id(player)}")
+    if key in _cad_panics:
+        return "panic", entry["call_number"] if entry else None
+    if entry:
+        on_scene = entry.get("on_scene")
+        target = entry.get("position")
+        if not on_scene and isinstance(target, (list, tuple)) and len(target) >= 2:
+            try:
+                on_scene = math.hypot(position[0] - float(target[0]), position[1] - float(target[1])) <= ON_SCENE_RADIUS
+            except (TypeError, ValueError):
+                pass
+        return ("on_scene" if on_scene else "enroute"), entry["call_number"]
+    if key in _cad_unavailable_units:
+        return "unavailable", None
+    return "available", None
+
+
+def prune_cad_status(players):
+    online = {normalize_player_name(parse_player_name(player)) for player in players}
+    now = time.time()
+    if online:
+        for registry in (_cad_unavailable_units, _cad_panics):
+            for key in [key for key in registry if key not in online]:
+                registry.pop(key, None)
+    for key in [key for key, panic in _cad_panics.items() if now - panic["at"] > PANIC_EXPIRY_SECONDS]:
+        _cad_panics.pop(key, None)
+
+
 async def cad_internal_live(request):
     if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
         return cad_json_error("Invalid CAD service credentials.", 401)
@@ -3194,6 +3309,7 @@ async def cad_internal_live(request):
     department, own_player, players, emergency_calls = auth
 
     units = []
+    unit_players = []
     for player in players:
         if cad_department_for_player_team(player.get("Team")) != department:
             continue
@@ -3215,11 +3331,20 @@ async def cad_internal_live(request):
         ]
         vehicle = ", ".join(owned) if owned else ("No spawned vehicle found" if vehicles is not None else "Vehicle feed unavailable")
         units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": vehicle, "x": x, "z": z})
+        unit_players.append(player)
 
     calls = []
     seen = set()
     snapshot = await cad_fetch_live_snapshot()
     live_calls = snapshot[1] if snapshot else emergency_calls
+    prune_cad_status(players)
+    enroute_units = cad_enroute_map(live_calls, "police" if department in {"cbsa", "opp"} else department)
+    panics = []
+    for unit, player in zip(units, unit_players):
+        unit["status"], unit["call_number"] = cad_unit_status(player, (unit["x"], unit["z"]), enroute_units)
+        panic = _cad_panics.get(normalize_player_name(unit["username"]))
+        if panic:
+            panics.append({"username": unit["username"], "callsign": unit["callsign"], "x": unit["x"], "z": unit["z"], "at": panic["at"]})
     for call in live_calls:
         if not isinstance(call, dict) or call.get("CallNumber") is None:
             continue
@@ -3289,7 +3414,60 @@ async def cad_internal_live(request):
     return web.json_response({"department": department, "department_label": CAD_DEPARTMENTS[department]["label"],
                               "own_username": parse_player_name(own_player), "navigation": navigation,
                               "navigation_error": "Live call status is unavailable." if navigation and not _cad_emergency_snapshot["available"] else None,
-                              "units": units, "calls": calls, "updated_at": time.time()}, headers={"Cache-Control": "no-store"})
+                              "units": units, "calls": calls, "panics": panics, "updated_at": time.time()}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_enroute(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return cad_json_error("Invalid enroute payload.", 400)
+    call_number = str(payload.get("call_number") or "").strip() if isinstance(payload, dict) else ""
+    if not call_number:
+        return cad_json_error("Choose a call to respond to.", 400)
+    auth, error = await cad_internal_authorize_detailed(payload)
+    if error is not None:
+        return error
+    department, own_player, _players, _calls = auth
+    dispatch_department = "police" if department in {"cbsa", "opp"} else department
+    discord_id = str(payload["discord_id"])
+    found = next(((tid, item) for tid, item in main_bot.tracked_calls.items()
+                  if not item.get("completed") and str(item.get("call_number") or "") == call_number
+                  and dispatch_department in item.get("departments", [])), None)
+    if found is None:
+        return cad_json_error("This call is no longer active or is not assigned to your department.", 404)
+    tracking_id, tracked = found
+    if discord_id in tracked["responders"]:
+        return cad_json_error("You are already listed as responding to this call.", 409)
+    callsign = str(own_player.get("Callsign") or "").strip()
+    if not callsign:
+        return cad_json_error("Set an in-game callsign before responding to calls.", 400)
+    tracked["responders"][discord_id] = {"callsign": callsign[:64], "department": dispatch_department, "on_scene": False, "at": time.time()}
+    if not save_dispatch_calls(main_bot.tracked_calls):
+        tracked["responders"].pop(discord_id, None)
+        return cad_json_error("Your response status could not be saved. Please try again.", 500)
+    await main_bot.refresh_call_messages(tracking_id)
+    return web.json_response({"ok": True, "call_number": call_number, "callsign": callsign}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_panic_clear(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return cad_json_error("Invalid panic payload.", 400)
+    username = normalize_player_name(payload.get("username")) if isinstance(payload, dict) else ""
+    auth, error = await cad_internal_authorize_detailed(payload) if username else (None, cad_json_error("Choose a unit panic to clear.", 400))
+    if error is not None:
+        return error
+    panic = _cad_panics.get(username)
+    if not panic or panic["department"] != auth[0]:
+        return cad_json_error("That panic is no longer active in your department.", 404)
+    _cad_panics.pop(username, None)
+    return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_internal_authorize_detailed(payload):
@@ -3421,6 +3599,8 @@ async def start_webhook_server():
     app.router.add_get("/health", lambda request: web.json_response({"status": "ok", "service": "announcer-api"}))
     app.router.add_post("/api/internal/cad/authorize", cad_internal_authorize)
     app.router.add_post("/api/internal/cad/live", cad_internal_live)
+    app.router.add_post("/api/internal/cad/enroute", cad_internal_enroute)
+    app.router.add_post("/api/internal/cad/panic-clear", cad_internal_panic_clear)
     app.router.add_post("/api/internal/cad/roster", cad_internal_roster)
     app.router.add_post("/api/internal/cad/unit-profile", cad_internal_unit_profile)
     app.router.add_post("/erlc-webhook", handle_erlc_webhook)
