@@ -8,6 +8,23 @@ import bot
 
 
 class PlayerIdentityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cbsa_sees_opp_and_staff_sees_all_teams(self):
+        players = [
+            {"Player": f"{name}:{number}", "Team": team, "Location": {"LocationX": number, "LocationZ": 2}}
+            for number, (name, team) in enumerate(
+                [("CBSA", "Police"), ("OPP", "Sheriff"), ("Fire", "Fire & Rescue"), ("Civ", "Civilian")], 1)
+        ]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock()
+        ) as authorize, patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, []))), patch.dict(
+            bot._cad_player_snapshot, {"vehicles": []}
+        ), patch.object(bot.main_bot, "tracked_calls", {}):
+            for department, expected in (("cbsa", {"CBSA", "OPP"}), ("opp", {"OPP"}), ("staff", {"CBSA", "OPP", "Fire", "Civ"})):
+                authorize.return_value = ((department, players[0], players, []), None)
+                response = await bot.cad_internal_live(request)
+                self.assertEqual({unit["username"] for unit in json.loads(response.text)["units"]}, expected)
+
     async def test_cad_units_use_spawned_vehicle_owner(self):
         players = [{"Player": "Officer:123", "Team": "Police", "Callsign": "1A", "Location": {"LocationX": 1, "LocationZ": 2}}]
         vehicles = [{"Owner": "officer", "Name": "Police Cruiser", "Plate": "ABC"}, {"Owner": "SomeoneElse", "Name": "Other"}]
@@ -234,6 +251,62 @@ class CadUnitStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tracked["responders"]["42"]["callsign"], "M1")
         self.assertEqual(other["responders"], {})
 
+    async def test_enroute_accepts_live_call_before_dispatch_record_exists(self):
+        player = {"Player": "Medic:1", "Team": "Fire & Rescue", "Callsign": "M1"}
+        live = [{"Team": "Fire & Rescue", "CallNumber": 19, "Description": "Fire", "PositionDescriptor": "Main", "Position": [50, 60], "Caller": 2}]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire", "call_number": "19"}))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], live), None))
+        ), patch.object(bot.main_bot, "tracked_calls", {}), patch.object(bot, "save_dispatch_calls", return_value=True), patch.object(
+            bot.main_bot, "refresh_call_messages", new=AsyncMock()
+        ):
+            response = await bot.cad_internal_enroute(request)
+            self.assertEqual(response.status, 200)
+            tracked = next(iter(bot.main_bot.tracked_calls.values()))
+            self.assertEqual(tracked["responders"]["42"]["callsign"], "M1")
+            self.assertEqual(tracked["call_position"], [50, 60])
+
+    async def test_live_enroute_checks_department_and_rolls_back_failed_save(self):
+        player = {"Player": "Medic:1", "Team": "Fire & Rescue", "Callsign": "M1"}
+        call = {"Team": "DOT", "CallNumber": 19, "Description": "Fire", "PositionDescriptor": "Main", "Caller": 2}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire", "call_number": "19"}))
+        calls = {}
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], [call]), None))
+        ), patch.object(bot.main_bot, "tracked_calls", calls), patch.object(bot, "save_dispatch_calls", return_value=False):
+            self.assertEqual((await bot.cad_internal_enroute(request)).status, 404)
+            call["Team"] = "Fire & Rescue"
+            self.assertEqual((await bot.cad_internal_enroute(request)).status, 500)
+            self.assertEqual(calls, {})
+            with patch.object(bot, "cad_internal_authorize_detailed", new=AsyncMock(
+                return_value=(("fire", player, [player], [call, dict(call)]), None)
+            )):
+                self.assertEqual((await bot.cad_internal_enroute(request)).status, 409)
+            with patch.dict(bot._cad_emergency_snapshot, {"available": False}):
+                self.assertEqual((await bot.cad_internal_enroute(request)).status, 503)
+
+    async def test_enroute_attaches_only_a_unique_matching_unnumbered_dispatch(self):
+        player = {"Player": "Medic:1", "Team": "Fire & Rescue", "Callsign": "M1"}
+        live = [{"Team": "Fire & Rescue", "CallNumber": 19, "Description": "Fire", "PositionDescriptor": "Main", "Caller": 2}]
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={"discord_id": "42", "department": "fire", "call_number": "19"}))
+        def tracked():
+            return {"call_number": None, "departments": ["fire"], "details": "Fire", "location": "Main", "caller": "Caller:2", "responders": {}}
+        calls = {"a": tracked(), "b": tracked()}
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(("fire", player, [player], live), None))
+        ), patch.object(bot.main_bot, "tracked_calls", calls), patch.object(bot, "save_dispatch_calls", return_value=False) as save, patch.object(
+            bot.main_bot, "refresh_call_messages", new=AsyncMock()
+        ):
+            self.assertEqual((await bot.cad_internal_enroute(request)).status, 409)
+            calls.pop("b")
+            self.assertEqual((await bot.cad_internal_enroute(request)).status, 500)
+            self.assertIsNone(calls["a"]["call_number"])
+            self.assertEqual(calls["a"]["responders"], {})
+            save.return_value = True
+            self.assertEqual((await bot.cad_internal_enroute(request)).status, 200)
+            self.assertEqual(calls["a"]["call_number"], "19")
+            self.assertEqual(calls["a"]["responders"]["42"]["callsign"], "M1")
+
     async def test_panic_clear_is_scoped_to_the_viewers_department(self):
         bot._cad_panics["cop"] = {"username": "Cop", "department": "cbsa", "at": time.time()}
         player = {"Player": "Medic:1", "Team": "Fire & Rescue"}
@@ -349,6 +422,31 @@ class CallNumberReuseTests(unittest.IsolatedAsyncioTestCase):
         with patch("bot.handle_911_event", new=handle):
             await self.client.dispatch_untracked_calls([{"CallNumber": 7}], [])
         handle.assert_not_awaited()
+
+    async def test_webhook_adopts_cad_response_and_preserves_it_when_channels_fail(self):
+        tracked = {"call_number": "7", "departments": ["fire"], "details": "Fire", "location": "Main",
+                   "caller": "2", "responders": {"42": {"callsign": "M1"}}, "messages": [],
+                   "message_refs": [], "cad_only": True, "completed": False}
+        self.client.tracked_calls["cad"] = tracked
+        await bot.handle_911_event({"Caller": "Caller:2", "Team": "Fire", "Description": "Fire", "Location": "Main"})
+        self.assertEqual(list(self.client.tracked_calls), ["cad"])
+        self.assertEqual(tracked["responders"]["42"]["callsign"], "M1")
+        self.assertFalse(tracked["cad_only"])
+        await bot.handle_911_event({"CallNumber": 7, "Team": "Fire"})
+        self.assertEqual(list(self.client.tracked_calls), ["cad"])
+
+    async def test_polling_adopts_cad_response_even_if_number_was_baselined(self):
+        tracked = {"call_number": "7", "departments": ["fire"], "details": "Fire", "location": "Main",
+                   "caller": "2", "responders": {"42": {"callsign": "M1"}}, "messages": [],
+                   "message_refs": [], "cad_only": True, "completed": False}
+        self.client.tracked_calls["cad"] = tracked
+        self.client.seen_call_numbers.add("7")
+        self.client.call_first_seen["7"] = time.monotonic() - 100
+        await self.client.dispatch_untracked_calls([{"CallNumber": 7, "Team": "Fire", "Caller": 2,
+                                                     "Description": "Fire", "PositionDescriptor": "Main"}], [])
+        self.assertEqual(list(self.client.tracked_calls), ["cad"])
+        self.assertFalse(tracked["cad_only"])
+        self.assertIn("42", tracked["responders"])
 
 
 if __name__ == "__main__":

@@ -13,13 +13,16 @@ Open `/cad` and sign in with Discord. The portal then lists only the departments
 - `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and `DISCORD_REDIRECT_URI` set for that OAuth application.
 - `CAD_SESSION_SECRET` set to a random secret of at least 32 characters.
 - `CAD_CBSA_ROLE_ID`, `CAD_OPP_ROLE_ID`, `CAD_FIRE_ROLE_ID`, and `CAD_DOT_ROLE_ID` set to the matching Discord role IDs on the API bot service.
+- `CAD_STAFF_ROLE_ID` set to the staff Discord role ID on the API bot service.
 - `ERLC_SERVER_KEY` and at least one linked Roblox account through `/link`.
 
 Run the API bot normally and run the separate CAD website with `python cad_server.py` on a second Railway service or process. Set `CAD_API_URL` to the API website, `DISCORD_REDIRECT_URI` to `https://cad-domain.example/auth/discord/callback`, and keep `CAD_API_KEY` identical on both services. The callback must use the same public host as the CAD page so the browser can return the sign-in cookies.
 
 Copy `.env.example` to `.env` for local development. Set `CAD_API_URL=http://127.0.0.1:8080`, `CAD_PORT=8081`, and `CAD_COOKIE_SECURE=false` for local HTTP. Production HTTPS should keep the cookie secure setting enabled.
 
-Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The API bot service owns the role configuration; the CAD website does not need its own copy of the role IDs. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. If a role ID is missing or invalid on the API service, the chooser identifies the unconfigured department; set its role ID and restart the API service. The live feed re-runs these checks on every refresh, so a removed role ends access on the next refresh. The API returns only units and calls belonging to the selected department.
+Each department is checked with a department-role check, an ER:LC link check, and a current-team check. The API bot service owns the role configuration; the CAD website does not need its own copy of the role IDs. The chooser lists only departments that pass, and the selected department is checked again when it is chosen. If a role ID is missing or invalid on the API service, the chooser identifies the unconfigured department; set its role ID and restart the API service. The live feed re-runs these checks on every refresh; role results are cached for up to 30 seconds. CBSA can also see OPP units; other department feeds remain separate.
+
+The separate **Staff** CAD requires `CAD_STAFF_ROLE_ID`, a linked Roblox account, and the Sheriff's team in ER:LC. It displays all players with positions, colored by team, all live calls, and paginated logs across record and report types. Positions unavailable from ER:LC cannot be shown. Staff can send game commands using the suggestions and player selector or enter a custom `:` command; review the confirmation carefully. The API checks the staff role again before commands and logs, and commands are logged by the API service. Commands use the server key's permissions and are not restricted to the suggested commands. A timeout may leave their result unknown; do not blindly retry.
 
 The Home button returns to department selection without signing out. Unit markers and the follow camera glide between reported positions over one second; movement is interpolated and is not an exact live trajectory. Unit vehicle details show spawned vehicles matched to their owner; the ER:LC API does not identify which vehicle a player is currently driving.
 
@@ -28,6 +31,8 @@ When you click **Enroute** on a Discord dispatch call, your department CAD displ
 ### Enroute from the CAD, unit status rings and panics
 
 Select a call and press **Enroute** to respond from the CAD. It runs the same checks as the Discord button (linked account, department role and team, callsign set, call assigned to your department) and starts your yellow GPS route. Unit rings on the map: solid green = available, slowly pulsing green = enroute (CAD or Discord response, or the in-game MDT attaching the unit to a call), blue = on scene (within 100 API units of the call), yellow = unavailable, flashing red = panic. The follow panel shows the matching status and call. The call queue updates rows in place, so rows no longer slide or reset every second.
+
+Calls can be responded to as soon as they appear in the live feed, even before a Discord dispatch is posted. Calls fading off the map indicate they are no longer in the feed, not necessarily that they were completed.
 
 ER:LC's API does **not** expose the MDT availability status or a panic button. These are reported through in-game custom commands received by the configured event webhook (`/erlc-webhook`): `;panic`, `;clearpanic` (or `;unpanic`), `;unavailable` (or `;busy`), `;available` (or `;avail`). Panic raises a banner, toast and map flash for that unit's department; any CAD user in the department can **Clear** it, and it expires after one hour or when the player leaves. Status is held in memory, so it resets on a bot restart. The webhook payload format for custom commands was not verified against a live server; check the logs for `ER:LC CAD status command handled` after testing.
 
@@ -39,7 +44,9 @@ Attach a new Railway volume to the **CAD website service** at **`/data/cad`**. S
 
 For local development, set `CAD_DATA_DIR=./data/cad` in `.env`; the repository ignores `data/`. Install the dependencies in `requirements.txt` on both services. Keep the volume and database when redeploying; deleting or replacing them permanently removes the records and ID counters.
 
-The CAD's **NCIC lookup** is an in-game roleplay feature, not a connection to a real NCIC database. It searches players currently in ER:LC and shows their available game data and saved arrest, citation, warrant and BOLO history by Roblox ID. Records are shared across all authorized CAD departments. Every read, write, close and mugshot request rechecks department access and the linked in-game account. A record stores the logging officer, UTC date and a snapshot of the suspect's available in-game details.
+The CAD's **NCIC lookup** is an in-game roleplay feature, not a connection to a real NCIC database. It searches players currently in ER:LC and shows their available game data and saved arrest, citation, warrant and BOLO history by Roblox ID. The profile includes Roblox headshot and full-body thumbnails when available; the full-body image is static, not an interactive 3D model. **Look up log** finds a saved log by its complete ID even if its subject is offline. Arrests, citations, warrants and BOLOs are shared across authorized CAD departments; fire and DOT reports are available to their own department and staff. Every read, write, close and mugshot request rechecks department access and the linked in-game account. A record stores the logging officer, UTC date and a snapshot of the suspect's available in-game details.
+
+NCIC does not show a player's live position or saved position snapshots. ER:LC does not expose a documented residence field, so the profile reports residence as unavailable rather than treating a current location as a home address.
 
 Use **Create log** to create a record (fire and DOT members use the same button for their department reports). Log suspects are limited to civilians; department members cannot be logged. Citations and BOLOs require confirmation of the entered vehicle; the API lists spawned vehicles by owner and cannot confirm the driver. Arrests accept one optional PNG, JPEG or WebP mugshot, up to 2 MB and 4096 × 4096 pixels. Warrant and BOLO risk levels are keyword suggestions only and can be overridden. IDs are sequential per category (`CITN`, `BOLO`, `WRNT`, or `ARST` followed by seven digits). Warrants and BOLOs remain open until an authorized user closes them in lookup; closure is retained in history.
 
@@ -84,6 +91,7 @@ Use one value for `CAD_SESSION_SECRET` and a separate value for `CAD_API_KEY`.
 - `CAD_OPP_ROLE_ID`: Ontario Provincial Patrol role ID.
 - `CAD_FIRE_ROLE_ID`: Ontario Border Fire Service role ID.
 - `CAD_DOT_ROLE_ID`: Ontario Border Department of Transportation role ID.
+- `CAD_STAFF_ROLE_ID`: staff role ID required for the separate staff CAD.
 
 ## CAD image files
 

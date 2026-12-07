@@ -19,6 +19,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
       append(...items) { this.children.push(...items); },
       replaceChildren(...items) { this.children = items; },
       appendChild(item) { this.children = this.children.filter((child) => child !== item); this.children.push(item); item.parentNode = this; return item; },
+      insertAdjacentHTML(_position, html) { this.innerHTML += html; },
       querySelector(selector) { return selector === ".no-calls" && this.innerHTML.includes('class="empty-state no-calls"') ? {} : null; },
       querySelectorAll() { return []; }, reset() {},
       });
@@ -39,6 +40,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
     };
   }
   const timers = [];
+  const clearedTimers = new Set();
   const intervals = [];
   const requests = [];
   const markers = [];
@@ -53,7 +55,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
     callbacks.forEach((callback) => callback(now));
   }
   let mapCreatedVisible = false;
-  const map = { handlers: {}, pans: [], setView() {}, fitBounds() {}, on(event, handler) { this.handlers[event] = handler; }, invalidateSize() {}, getZoom() { return 0; }, panTo(position) { this.pans.push(Array.from(position)); }, hasLayer() { return false; }, removeLayer(layer) { layer.removed = true; } };
+  const map = { handlers: {}, pans: [], setView() {}, fitBounds() {}, on(event, handler) { this.handlers[event] = handler; }, invalidateSize() {}, getZoom() { return 0; }, panTo(position) { this.pans.push(Array.from(position)); }, hasLayer(layer) { return !!layer.onMap; }, removeLayer(layer) { layer.removed = true; layer.onMap = false; } };
   let mapImage;
   const L = {
     CRS: { Simple: {} },
@@ -65,13 +67,14 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
       return line;
     },
     marker(position, options) {
+      const callElement = createNode();
       const marker = {
-        position, options, handlers: {},
+        position, options, handlers: {}, callElement,
         on(event, handler) { this.handlers[event] = handler; },
         setLatLng(value) { this.position = value; },
         getLatLng() { return { lat: this.position[0], lng: this.position[1] }; },
         setIcon(value) { this.options.icon = value; },
-        addTo() {}, getElement() { return null; },
+        addTo() { this.onMap = true; }, getElement() { return options.icon.className === "call-icon" ? { querySelector: () => callElement } : null; },
       };
       markers.push(marker);
       return marker;
@@ -81,7 +84,7 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
   const body = createNode();
   const context = {
     document: { getElementById: element, createElement: createNode, body },
-    window: { L, CadNavigation: mocks.navigation, location: { search, assign() {} }, confirm: () => true },
+    window: { L, CadNavigation: mocks.navigation, location: { search, assign() {} }, confirm: () => true, matchMedia: () => ({ matches: !!mocks.reducedMotion }) },
     L, URLSearchParams, console,
     performance: { now: () => now },
     requestAnimationFrame: (callback) => { const id = nextFrame++; frames.set(id, callback); return id; },
@@ -100,12 +103,12 @@ async function loadPage(live, search = "", backgrounds = [], mocks = {}) {
       return response(200, {});
     },
     setTimeout: (callback) => { timers.push(callback); return timers.length; },
-    clearTimeout() {},
+    clearTimeout(id) { clearedTimers.add(id); },
     setInterval: (callback, delay) => { intervals.push({ callback, delay }); },
   };
   vm.runInNewContext(script, context);
   await new Promise((resolve) => setImmediate(resolve));
-  return { element, body, timers, intervals, requests, markers, lines, map, mapCreatedVisible, mapImage, advanceFrame, frames };
+  return { element, body, timers, clearedTimers, intervals, requests, markers, lines, map, mapCreatedVisible, mapImage, advanceFrame, frames };
 }
 
 function toastMessages(page) {
@@ -305,6 +308,44 @@ test("removing a unit cancels its pending animation", async () => {
   assert.equal(page.frames.size, 0);
 });
 
+test("disappearing calls animate and reappearing calls cancel removal", async () => {
+  const call = { call_number: "7", priority: "low", location: "Main", details: "Help", x: 1, z: 2 };
+  const live = { status: 200, data: { user: { name: "Dispatcher" }, department: "cbsa", department_label: "CBSA",
+    units: [], calls: [call], calls_available: true, updated_at: 1 } };
+  const page = await loadPage(live);
+  const marker = page.markers[0];
+  live.data.calls = [];
+  await page.timers.at(-1)();
+  assert.equal(marker.callElement.classList.contains("call-removing"), true);
+  assert.equal(marker.onMap, true);
+  const removalTimer = marker.cadRemoveTimer;
+  live.data.calls = [call];
+  await page.timers.at(-1)();
+  assert.equal(page.clearedTimers.has(removalTimer), true);
+  assert.equal(marker.callElement.classList.contains("call-removing"), false);
+  assert.equal(page.markers.length, 1);
+  live.data.calls = [];
+  await page.timers.at(-1)();
+  page.timers[marker.cadRemoveTimer - 1]();
+  assert.equal(marker.onMap, false);
+});
+
+test("call removal skips animation for unavailable feeds, department changes and reduced motion", async () => {
+  for (const reason of ["unavailable", "department", "reduced"]) {
+    const live = { status: 200, data: { user: { name: "Dispatcher" }, department: "cbsa", department_label: "CBSA",
+      units: [], calls: [{ call_number: "7", priority: "low", location: "Main", details: "Help", x: 1, z: 2 }],
+      calls_available: true, updated_at: 1 } };
+    const page = await loadPage(live, "", [], { reducedMotion: reason === "reduced" });
+    const marker = page.markers[0];
+    live.data.calls = [];
+    if (reason === "unavailable") live.data.calls_available = false;
+    if (reason === "department") live.data.department = "fire";
+    await page.timers.at(-1)();
+    assert.equal(marker.onMap, false, reason);
+    assert.equal(marker.callElement.classList.contains("call-removing"), false, reason);
+  }
+});
+
 test("home opens the chooser and does not resume live polling", async () => {
   const page = await loadPage(
     { status: 200, data: { user: { name: "Dispatcher" }, department_label: "CBSA", units: [], calls: [], updated_at: 1 } },
@@ -371,10 +412,29 @@ test("NCIC lookup displays status and switches record categories", async () => {
   page.element("lookupSuspect").value = "2";
   await page.element("lookupButton").listeners.click();
   assert.match(page.element("lookupResult").innerHTML, /CLEAR/);
+  assert.match(page.element("lookupResult").innerHTML, /ncic-profile/);
+  assert.match(page.element("lookupResult").innerHTML, /Open Roblox profile/);
+  assert.match(page.element("lookupResult").innerHTML, /Residence/);
+  assert.match(page.element("lookupResult").innerHTML, /Unavailable from ER:LC/);
+  assert.doesNotMatch(page.element("lookupResult").innerHTML, /Position X|Position Z|Postal|Street|Building/);
+  assert.equal(page.element("category-citation").textContent, "Citations (1)");
+  assert.equal(page.element("category-warrant").textContent, "Warrants (0)");
   assert.match(page.element("recordHistory").innerHTML, /No records/);
   page.element("recordTabs").listeners.click({ target: { dataset: { category: "citation" } } });
   assert.match(page.element("recordHistory").innerHTML, /CITN0000001/);
   assert.match(page.element("recordHistory").innerHTML, /Speeding/);
+});
+
+test("log lookup searches by ID and shows the returned record", async () => {
+  const record = { id: "FIRE0000001", type: "fire", officer: { username: "Officer" }, location: "Main", details: "Response", created_at: "today" };
+  const page = await loadPage({ status: 200, data: { user: { name: "D" }, department: "fire", department_label: "Fire", units: [], calls: [], updated_at: 1 } }, "", [], {
+    responses: { "/api/cad/logs/FIRE0000001": { status: 200, data: { record } } },
+  });
+  page.element("openLogLookup").listeners.click();
+  page.element("logLookupId").value = "fire0000001";
+  await page.element("logLookupForm").listeners.submit({ preventDefault() {} });
+  assert.match(page.element("logLookupResult").innerHTML, /FIRE0000001/);
+  assert.match(page.element("logLookupResult").innerHTML, /Response/);
 });
 
 test("record form pulls vehicle and plate, requires confirmation, and preserves risk override", async () => {
@@ -570,6 +630,53 @@ test("log suspects offer only civilians while NCIC lookup keeps everyone", async
   assert.match(suspects, /Civ/);
   assert.doesNotMatch(suspects, /Cop|Medic/);
   assert.match(page.element("lookupSuspect").innerHTML, /Cop/);
+});
+
+test("player fields receive Roblox headshots and required fields follow the log type", async () => {
+  const players = [{ id: "1", username: "Officer", team: "Police", officer: true },
+    { id: "2", username: "Civ", team: "Civilian" }];
+  const live = { status: 200, data: { user: { name: "D" }, department: "cbsa", department_label: "CBSA", units: [], calls: [], updated_at: 1 } };
+  const page = await loadPage(live, "", [], { responses: {
+    "/api/cad/roster": { status: 200, data: { players, own_id: "1" } },
+    "/api/cad/headshots": { status: 200, data: { headshots: { "2": "https://tr.rbxcdn.com/avatar.png" } } },
+  } });
+  page.element("recordType").value = "arrest";
+  await page.element("openRecord").listeners.click();
+  assert.match(page.element("recordSuspect").innerHTML, /data-headshot="https:\/\/tr\.rbxcdn\.com\/avatar\.png"/);
+  assert.equal(page.element("recordCharges").required, true);
+  assert.equal(page.element("recordReason").required, false);
+  page.element("recordType").value = "bolo";
+  page.element("recordType").listeners.change();
+  assert.equal(page.element("recordCharges").required, false);
+  assert.equal(page.element("recordReason").required, true);
+  assert.equal(page.element("recordVehicle").required, true);
+  assert.equal(page.element("recordPlate").required, true);
+  assert.equal(page.element("vehicleConfirmed").required, true);
+});
+
+test("staff map tags use team colors and staff-only actions", async () => {
+  const units = [{ username: "Player", callsign: "Player", team: "Civilian", x: 1, z: 2 }];
+  const live = { status: 200, data: { user: { name: "D" }, department: "staff", department_label: "Staff", units, calls: [], updated_at: 1 } };
+  const page = await loadPage(live);
+  assert.match(page.markers[0].options.icon.html, /team-civilian/);
+  assert.equal(page.element("openStaffLogs").hidden, false);
+  assert.equal(page.element("openStaffCommands").hidden, false);
+  assert.equal(page.element("openRecord").hidden, true);
+});
+
+test("staff logs load subsequent pages", async () => {
+  const live = { status: 200, data: { user: { name: "D" }, department: "staff", department_label: "Staff", units: [], calls: [], updated_at: 1 } };
+  const record = (id) => ({ id, type: "fire", officer: { username: "Officer" }, location: "Main", details: "Report", created_at: "today" });
+  const page = await loadPage(live, "", [], { responses: {
+    "/api/cad/staff/logs?offset=0": { status: 200, data: { records: [record("FIRE1")], has_more: true } },
+    "/api/cad/staff/logs?offset=1": { status: 200, data: { records: [record("FIRE2")], has_more: false } },
+  } });
+  await page.element("openStaffLogs").listeners.click();
+  assert.equal(page.element("moreStaffLogs").hidden, false);
+  await page.element("moreStaffLogs").listeners.click();
+  assert.match(page.element("unitLogsHistory").innerHTML, /FIRE1/);
+  assert.match(page.element("unitLogsHistory").innerHTML, /FIRE2/);
+  assert.equal(page.element("moreStaffLogs").hidden, true);
 });
 
 test("native selects are replaced by themed menus", () => {

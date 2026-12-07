@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from aiohttp import web
@@ -27,6 +28,93 @@ def player(player_id, username, **values):
 
 
 class CadRecordsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ncic_and_roster_do_not_expose_live_or_recorded_player_positions(self):
+        self.players[1].update(x=123, z=456, postal="111", street="Secret", building="77")
+        record = cad_records.prepare_record({"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}, self.players, "1", "cbsa")[0]
+        self.assertTrue({"x", "z", "postal", "street", "building"}.isdisjoint(record["suspect"]))
+        record["suspect"] = dict(self.players[1])  # A record saved before location snapshots were removed.
+        cad_records.save(self.folder.name, record, None, None)
+        roster = await (await self.client.get("/api/cad/roster")).json()
+        result = await (await self.client.get("/api/cad/ncic/2")).json()
+        for suspect in (roster["players"][1], result["suspect"], result["records"][0]["suspect"]):
+            self.assertTrue({"x", "z", "postal", "street", "building"}.isdisjoint(suspect))
+
+    async def test_log_lookup_by_id_respects_report_department_and_allows_offline_suspects(self):
+        record = cad_records.prepare_record({"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}, self.players, "1", "cbsa")[0]
+        cad_records.save(self.folder.name, record, None, None)
+        cad_records.save_department_report(self.folder.name, {"type": "fire", "location": "Main", "details": "Response"}, self.players, "1", "fire")
+        self.roster["players"] = [self.players[0]]
+        result = await self.client.get("/api/cad/logs/wrnt0000001")
+        self.assertEqual((await result.json())["record"]["suspect"]["username"], "Suspect")
+        self.assertEqual((await self.client.get("/api/cad/logs/FIRE0000001")).status, 404)
+        self.assertEqual((await self.client.get("/api/cad/logs/invalid")).status, 400)
+        for department, status in (("fire", 200), ("dot", 404), ("staff", 200)):
+            with patch.object(cad_server, "records_roster", new=AsyncMock(
+                return_value=({"id": "discord", "department": department}, self.roster, None)
+            )):
+                self.assertEqual((await self.client.get("/api/cad/logs/FIRE0000001")).status, status)
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=(None, None, web.json_response({"error": "Unauthorized"}, status=403))
+        )):
+            self.assertEqual((await self.client.get("/api/cad/logs/WRNT0000001")).status, 403)
+
+    async def test_avatar_only_returns_completed_roblox_cdn_images_for_active_players(self):
+        class FakeResponse:
+            status = 200
+            def __init__(self, data): self.data = data
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            async def json(self, **kwargs): return self.data
+
+        class FakeClient:
+            def __init__(self, data): self.data = data
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+            def get(self, url, **kwargs): return FakeResponse(self.data)
+
+        request = SimpleNamespace(match_info={"player_id": "2"})
+        image = {"targetId": 2, "state": "Completed", "imageUrl": "https://tr.rbxcdn.com/avatar.png"}
+        with patch.object(cad_server.aiohttp, "ClientSession", side_effect=lambda **kwargs: FakeClient({"data": [image]})):
+            result = await cad_server.cad_avatar(request)
+            self.assertEqual(json.loads(result.text)["avatar_url"], image["imageUrl"])
+            image["imageUrl"] = "https://example.com/avatar.png"
+            self.assertEqual((await cad_server.cad_avatar(request)).status, 503)
+            image["state"] = "Pending"
+            self.assertEqual((await cad_server.cad_avatar(request)).status, 503)
+            request.match_info["player_id"] = "99"
+            self.assertEqual((await cad_server.cad_avatar(request)).status, 404)
+
+    async def test_staff_logs_include_records_and_reports_but_are_staff_only(self):
+        record = cad_records.prepare_record({"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}, self.players, "1", "cbsa")[0]
+        cad_records.save(self.folder.name, record, None, None)
+        cad_records.save_department_report(self.folder.name, {"type": "fire", "location": "Main", "details": "Response"}, self.players, "1", "fire")
+        self.assertEqual((await self.client.get("/api/cad/staff/logs")).status, 403)
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "staff"}, self.roster, None)
+        )):
+            response = await self.client.get("/api/cad/staff/logs")
+            self.assertEqual({item["type"] for item in (await response.json())["records"]}, {"warrant", "fire"})
+
+    async def test_staff_logs_paginate_across_record_and_report_types(self):
+        record = cad_records.prepare_record({"type": "warrant", "suspect_id": "2", "reason": "Wanted", "risk": "low"}, self.players, "1", "cbsa")[0]
+        cad_records.save(self.folder.name, record, None, None)
+        with cad_records.connect(self.folder.name) as db:
+            data = {"type": "fire", "created_at": "2020-01-01", "officer": {"username": "Officer"}}
+            db.executemany("INSERT INTO department_reports(id,department,created_at,data) VALUES (?,?,?,?)", [
+                (f"FIRE{i:07}", "fire", data["created_at"], json.dumps({**data, "id": f"FIRE{i:07}"})) for i in range(101)
+            ])
+        with patch.object(cad_server, "records_roster", new=AsyncMock(
+            return_value=({"id": "discord", "department": "staff"}, self.roster, None)
+        )):
+            first = await (await self.client.get("/api/cad/staff/logs")).json()
+            second = await (await self.client.get("/api/cad/staff/logs?offset=100")).json()
+            self.assertEqual(len(first["records"]), 100)
+            self.assertTrue(first["has_more"])
+            self.assertEqual(len(second["records"]), 2)
+            self.assertFalse(second["has_more"])
+            self.assertEqual(len({record["id"] for record in first["records"] + second["records"]}), 102)
+            self.assertEqual((await self.client.get("/api/cad/staff/logs?offset=-1")).status, 400)
+
     def test_logs_cannot_target_department_members(self):
         players = [player("1", "Officer"), player("3", "Backup"), player("2", "Civ", team="Civilian", officer=False, cad_department=None)]
         with self.assertRaisesRegex(cad_records.RecordError, "civilians"):
@@ -269,7 +357,8 @@ class CadRosterTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(roster["own_id"], "1")
                 self.assertEqual(roster["players"][0]["cad_department"], "cbsa")
                 suspect = roster["players"][1]
-                self.assertEqual((suspect["id"], suspect["x"], suspect["wanted_stars"]), ("2", 42, 2))
+                self.assertEqual((suspect["id"], suspect["wanted_stars"]), ("2", 2))
+                self.assertNotIn("x", suspect)
                 self.assertEqual(suspect["vehicles"][0]["plate"], "XYZ")
                 record = await client.post("/api/cad/records", json={"type": "warrant", "suspect_id": "2",
                                                                       "reason": "Wanted", "risk": "high"})

@@ -64,6 +64,55 @@ def json_request(body):
 
 
 class CadAuthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_staff_requires_staff_role_and_sheriff_team_for_selection_and_requests(self):
+        players = [{"Player": "Member:1", "Team": "Sheriff"}]
+        payload = {"discord_id": "42", "department": "staff"}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value=payload))
+        with patch.multiple(bot, CAD_API_KEY="key", CAD_DEPARTMENTS={"staff": {"role_id": "9", "label": "Staff"}}), \
+             patch.object(bot, "cad_guild_roles", new=AsyncMock(return_value={"9"})) as roles, \
+             patch.object(bot, "cad_fetch_live_snapshot", new=AsyncMock(return_value=(players, []))), \
+             patch.object(bot, "resolve_linked_player", new=AsyncMock(return_value=players[0])):
+            self.assertEqual((await bot.cad_internal_authorize(request)).status, 200)
+            self.assertIsNone((await bot.cad_internal_authorize_detailed(payload))[1])
+            roles.return_value = set()
+            self.assertEqual((await bot.cad_internal_authorize(request)).status, 403)
+            self.assertEqual((await bot.cad_internal_authorize_detailed(payload))[1].status, 403)
+            roles.return_value = {"9"}
+            players[0]["Team"] = "Police"
+            self.assertEqual((await bot.cad_internal_authorize(request)).status, 403)
+            self.assertEqual((await bot.cad_internal_authorize_detailed(payload))[1].status, 403)
+
+    async def test_command_denied_without_staff_authorization(self):
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value={
+            "discord_id": "42", "department": "staff", "command": ":kick Player"
+        }))
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=(None, bot.cad_json_error("Missing role", 403)))
+        ) as authorize, patch.object(bot.aiohttp, "ClientSession") as client:
+            response = await bot.cad_internal_command(request)
+        self.assertEqual(response.status, 403)
+        authorize.assert_awaited_once_with({"discord_id": "42", "department": "staff", "command": ":kick Player"}, force_roles=True)
+        client.assert_not_called()
+
+    async def test_staff_command_submission_and_rejection_are_reported(self):
+        payload = {"discord_id": "42", "department": "staff", "command": ":pm Player hello"}
+        request = SimpleNamespace(headers={"X-CAD-API-Key": "key"}, json=AsyncMock(return_value=payload))
+        auth = (("staff", {}, [], []), None)
+        with patch.multiple(bot, CAD_API_KEY="key", ERLC_SERVER_KEY="server-key"), \
+             patch.object(bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=auth)), \
+             patch.object(bot.aiohttp, "ClientSession", side_effect=lambda **kwargs: FakeSession([FakeResponse(200, {})])):
+            self.assertEqual((await bot.cad_internal_command(request)).status, 200)
+        with patch.multiple(bot, CAD_API_KEY="key", ERLC_SERVER_KEY="server-key"), \
+             patch.object(bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=auth)), \
+             patch.object(bot.aiohttp, "ClientSession", side_effect=lambda **kwargs: FakeSession([FakeResponse(429, {})])):
+            self.assertEqual((await bot.cad_internal_command(request)).status, 502)
+        payload["command"] = ":kick Player\n:ban Player"
+        with patch.object(bot, "CAD_API_KEY", "key"), patch.object(
+            bot, "cad_internal_authorize_detailed", new=AsyncMock(return_value=auth)
+        ), patch.object(bot.aiohttp, "ClientSession") as client:
+            self.assertEqual((await bot.cad_internal_command(request)).status, 400)
+            client.assert_not_called()
+
     async def test_fire_and_dot_chooser_use_api_configuration_not_website_role_settings(self):
         upstream = web.Application()
         upstream.router.add_post("/api/internal/cad/authorize", bot.cad_internal_authorize)

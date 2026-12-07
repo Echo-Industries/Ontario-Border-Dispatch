@@ -271,15 +271,15 @@
     .map-label, .map-controls, .legend, .legend-item { display: flex; align-items: center; }
     .map-label { gap: 9px; color: var(--muted); font-family: var(--font-mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; }
     .map-label strong { color: var(--ink); font-weight: 600; }
-    .map-controls { gap: 5px; }
+    .map-controls { gap: 4px; padding: 4px; border: 1px solid #303740; border-radius: 10px; background: #10151b; }
     .tool-button {
-      width: 28px;
-      height: 26px;
+      width: 36px;
+      height: 32px;
       display: grid;
       place-items: center;
-      border: 1px solid var(--line-bright);
-      border-radius: 6px;
-      background: var(--surface);
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
       color: var(--muted);
       cursor: pointer;
       font-family: var(--font-mono);
@@ -312,6 +312,8 @@
     .select-option { padding: 8px 10px; border-radius: 6px; color: var(--ink); cursor: pointer; font-size: 12px; overflow-wrap: anywhere; }
     .select-option:hover, .select-option.active { background: var(--surface-raised); }
     .select-option[aria-selected="true"] { color: #bff0d3; box-shadow: inset 3px 0 #3aa46c; }
+    .select-option, .select-button span { display: flex; align-items: center; gap: 8px; }
+    .player-headshot { width: 26px; height: 26px; flex: none; border-radius: 50%; background: #2b3038; object-fit: cover; }
     .records-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
     .records-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 9px 14px; font: inherit; font-size: 13px; line-height: 1.2; border: 1px solid var(--line-bright); border-radius: 8px; background: var(--surface-raised); color: var(--ink); cursor: pointer; }
     .records-button:hover { border-color: var(--accent); }
@@ -327,10 +329,45 @@
     .records-help { color: var(--muted); font-size: 12px; line-height: 1.5; }
     .records-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 16px 0; }
     .records-tabs button[aria-pressed="true"] { border-color: var(--accent); }
+    .lookup-search { display: flex; align-items: end; gap: 10px; margin: 16px 0; }
+    .lookup-search .records-field { flex: 1; min-width: 0; }
+    .ncic-profile { display: grid; grid-template-columns: minmax(0, 1fr) 190px; overflow: hidden; border: 1px solid #303944; border-radius: 12px; background: #11161c; }
+    .ncic-main { min-width: 0; padding: 18px; }
+    .ncic-identity { display: flex; align-items: center; gap: 14px; }
+    .ncic-headshot { width: 64px; height: 64px; border-radius: 12px; border: 1px solid #435260; background: #202b35; object-fit: cover; }
+    .ncic-identity h3 { margin: 2px 0; font-size: 19px; overflow-wrap: anywhere; }
+    .ncic-kicker { color: #a4b9c9; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+    .ncic-status { display: inline-flex; margin-top: 6px; padding: 3px 8px; border-radius: 5px; background: #25322b; color: #a8e8bd; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+    .ncic-status.not_clear { background: #402525; color: #ffb5af; }
+    .ncic-status.unknown { background: #40361f; color: #f1d58c; }
+    .ncic-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 16px 0; }
+    .ncic-details .field { min-width: 0; flex-direction: column; align-items: flex-start; gap: 3px; border: 1px solid #29313a; border-radius: 7px; background: #171d24; }
+    .ncic-details .field dd { max-width: 100%; text-align: left; }
+    .ncic-avatar { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 16px; border-left: 1px solid #303944; background: radial-gradient(circle at center, #253441, #111820 72%); text-align: center; }
+    .ncic-avatar img { width: 100%; max-height: 220px; object-fit: contain; }
+    .ncic-avatar span { color: var(--muted); font-size: 10px; }
+    .profile-link, .identity a.profile-link { display: inline-flex; align-items: center; gap: 7px; padding: 8px 11px; border: 1px solid #445665; border-radius: 7px; background: #21303b; color: #e2edf5; font-size: 11px; font-weight: 600; text-decoration: none; }
+    .profile-link:hover, .identity a.profile-link:hover { border-color: #9ab8cc; background: #2c4050; color: white; }
+    .profile-link:focus-visible { outline: 2px solid #9ab8cc; outline-offset: 3px; }
+    .log-lookup-result { margin-top: 14px; }
     .record-card { margin: 10px 0; padding: 14px; border: 1px solid var(--line-bright); border-radius: 10px; background: var(--surface-raised); overflow-wrap: anywhere; }
     .record-card p { margin: 6px 0; color: var(--muted); font-size: 12px; white-space: pre-wrap; }
     .record-card img { display: block; max-width: 180px; max-height: 180px; margin: 10px 0; border-radius: 8px; }
-    .drop-zone { border: 1px dashed var(--line-bright); padding: 12px; border-radius: 8px; }
+    .drop-zone { position: relative; place-items: center; gap: 8px; border: 1px dashed #596b7b; padding: 24px; border-radius: 12px; background: linear-gradient(145deg, #18212a, #11151a); text-align: center; transition: border-color .2s, background .2s, transform .2s; }
+    .drop-zone::before { content: "↑"; display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #516b80; border-radius: 12px; color: #c3dfef; font-size: 22px; transition: transform .2s; }
+    .drop-zone:hover, .drop-zone.dragging, .drop-zone:focus-within { border-color: #9ab8cc; background: #1c2a35; }
+    .drop-zone.dragging::before, .drop-zone:hover::before { transform: translateY(-4px); }
+    .drop-zone input { max-width: 290px; }
+    .drop-zone span { color: var(--ink); }
+    .records-form.attempted :invalid:not(.select-native), .records-form.attempted .select-wrap:has(.select-native:invalid) .select-button { border-color: #f87171; box-shadow: 0 0 0 1px #f87171; }
+    .records-form.attempted .records-field:has(:invalid) { color: #fca5a5; }
+    .records-form.attempted .records-field:has(:invalid)::after { content: "Required"; color: #fca5a5; font-size: 11px; }
+    .unit-marker.team-cbsa { background: #173a62; border-color: #77b8ff; color: #e4f2ff; }
+    .unit-marker.team-opp { background: #563d17; border-color: #eac074; color: #fff3d4; }
+    .unit-marker.team-fire { background: #592525; border-color: #fb9292; color: #ffe8e8; }
+    .unit-marker.team-dot { background: #584518; border-color: #efdb73; color: #fff9d8; }
+    .unit-marker.team-civilian { background: #315032; border-color: #9bd69e; color: #ecffed; }
+    .unit-marker.team-other { background: #403653; border-color: #bba8da; color: #f4edff; }
     .records-status { margin-top: 12px; color: var(--amber); font-size: 12px; }
     .tool-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); color: #9ab8cc; }
     #map {
@@ -427,7 +464,7 @@
     .status-pill.status-unavailable::before { background: #e0b341; }
     .status-pill.status-panic { color: #ff7b74; }
     .status-pill.status-panic::before { background: #ff3b32; animation: panic-ring .7s ease-in-out infinite; }
-    .panic-banner { display: grid; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #a63834; background: rgba(166, 56, 52, .22); animation: panic-banner 1.1s ease-in-out infinite, cad-slide-down .4s ease both; }
+    .panic-banner { display: grid; gap: 6px; max-height: 25%; overflow-y: auto; padding: 8px 12px; border-bottom: 1px solid #a63834; background: rgba(166, 56, 52, .22); animation: panic-banner 1.1s ease-in-out infinite, cad-slide-down .4s ease both; }
     .panic-banner[hidden] { display: none; }
     .panic-item { display: flex; align-items: center; gap: 10px; color: #ffd3d0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
     .panic-item span { flex: 1; }
@@ -456,10 +493,19 @@
       transform: rotate(45deg);
     }
     .call-marker span { transform: rotate(-45deg); }
+    .call-marker.call-removing { pointer-events: none; animation: call-dismiss .55s ease-in forwards; }
+    .call-marker.call-removing::after { animation: none; }
+    @keyframes call-dismiss {
+      0% { opacity: 1; transform: rotate(45deg) scale(1); }
+      35% { opacity: 1; transform: rotate(45deg) scale(1.15); border-color: #82d6a4; box-shadow: 0 0 18px rgba(82, 190, 125, .7); }
+      100% { opacity: 0; transform: rotate(45deg) scale(.35); }
+    }
+    @media (prefers-reduced-motion: reduce) { .call-marker.call-removing { animation: none; } }
     .legend {
       min-height: 30px;
       gap: 16px;
       padding: 0 12px;
+      flex-wrap: wrap;
       border-top: 1px solid var(--line);
       background: var(--surface-header);
     }
@@ -839,6 +885,10 @@
     .footer-brand .kp-logo { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line-bright); }
 
     @keyframes cad-arrive { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+    .department-heading.entering .department-logo { animation: department-logo-in .6s cubic-bezier(.2,.7,.2,1) both; }
+    .department-heading.entering > div { animation: cad-slide-down .5s ease both; }
+    @keyframes department-logo-in { from { opacity: 0; transform: translateY(8px) scale(.9); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .department-heading.entering .department-logo, .department-heading.entering > div { animation: none; } .drop-zone, .drop-zone::before { transition: none; } }
     @keyframes cad-slide-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-fade-in { from { opacity: 0; } to { opacity: 1; } }
     .incident-item.fresh { animation: cad-row-in .35s cubic-bezier(.2, .75, .2, 1) both; }
@@ -846,6 +896,13 @@
     @keyframes call-soft-pulse { 50% { opacity: .55; } }
     @keyframes cad-row-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
     @keyframes cad-pulse { 50% { opacity: .4; box-shadow: 0 0 3px var(--green); } }
+    body.cad-view { height: 100dvh; overflow: hidden; }
+    body.cad-view .shell { height: 100dvh; min-height: 0; }
+    body.cad-view .topbar, body.cad-view .footer { flex: none; }
+    body.cad-view .main { display: flex; flex-direction: column; min-height: 0; }
+    body.cad-view #cadApp:not([hidden]) { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+    body.cad-view .workspace { flex: 1; height: auto; min-height: 0; }
+    body.cad-view .records-actions { flex: none; }
 
     @media (max-width: 1100px) {
       .workspace { grid-template-columns: 190px minmax(320px, 1fr) 280px; }
@@ -856,7 +913,7 @@
       .stats { gap: 0; }
       .gate-hero { padding: 36px; }
     }
-    @media (max-width: 700px) {
+    @media (max-width: 780px) {
       .topbar { height: 50px; margin: 6px 6px 0; padding: 0 12px; }
       .brand-name { font-size: 14px; }
       .brand-sub { display: none; }
@@ -880,6 +937,20 @@
       #map { min-height: 360px; }
       .legend-note { display: none; }
       .detail { min-height: 300px; }
+      body.cad-view .workspace { grid-template-rows: minmax(48px, .7fr) minmax(100px, 3fr) minmax(48px, 1fr); }
+      body.cad-view .incident-rail { max-height: none; }
+      body.cad-view .map-column, body.cad-view #map, body.cad-view .detail { min-height: 0; }
+      body.cad-view .page-heading { flex: none; }
+      body.cad-view .records-actions { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 6px; }
+      body.cad-view .records-actions .records-button { flex: none; }
+      body.cad-view .footer { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+      body.cad-view .top-actions { min-width: 0; overflow-x: auto; }
+      .ncic-profile { grid-template-columns: 1fr 115px; }
+      .ncic-main { padding: 12px; }
+      .ncic-details { grid-template-columns: 1fr; }
+      .ncic-avatar { padding: 8px; }
+      .lookup-search { flex-wrap: wrap; }
+      .lookup-search .records-field { flex-basis: 100%; }
       .gate { padding: 0; }
       .gate-split { grid-template-columns: 1fr; min-height: 0; }
       .gate-hero { min-height: 300px; padding: 28px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -936,6 +1007,7 @@
                   <button class="department-link" id="choose-opp" type="button" hidden><img src="/assets/cad/opp.png" alt=""><span>Ontario Provincial Patrol</span><span aria-hidden="true">→</span></button>
                   <button class="department-link" id="choose-fire" type="button" hidden><img src="/assets/cad/fire.png" alt=""><span>Ontario Border Fire Service</span><span aria-hidden="true">→</span></button>
                   <button class="department-link" id="choose-dot" type="button" hidden><img src="/assets/cad/dot.png" alt=""><span>Ontario Border Department of Transportation</span><span aria-hidden="true">→</span></button>
+                  <button class="department-link" id="choose-staff" type="button" hidden><img src="/assets/cad/dispatch.png" alt=""><span>Staff</span><span aria-hidden="true">→</span></button>
                 </nav>
                 <p class="gate-login-copy" id="pickerEmpty" hidden>No CAD department is available for this Discord account. Confirm your department role and that your linked account is on that team in ER:LC.</p>
                 <p class="gate-login-copy" id="pickerConfigWarning" role="status" hidden></p>
@@ -951,7 +1023,7 @@
       </section>
       <section id="cadApp" hidden>
         <div class="page-heading">
-          <div class="department-heading"><img class="department-logo" id="departmentLogo" alt="" hidden><div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div></div>
+          <div class="department-heading" id="departmentHeading"><img class="department-logo" id="departmentLogo" alt="" hidden><div><div class="eyebrow" id="departmentEyebrow">Operations desk</div><h1 id="departmentTitle">Department CAD</h1><div class="subtitle">Live ER:LC positions · refresh <span id="refreshRate">1</span>s</div></div></div>
           <div class="stats" aria-label="Live totals">
             <div class="stat"><strong id="unitCount">0</strong><span><img class="stat-emoji" src="/assets/cad/emojis/91221-members.png" alt="">Units</span></div>
             <div class="stat"><strong id="callCount">0</strong><span><img class="stat-emoji" src="/assets/cad/emojis/586619-phonecall.png" alt="">Open calls</span></div>
@@ -960,8 +1032,11 @@
         </div>
         <div class="records-actions">
           <button class="records-button" id="openNcic" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> NCIC lookup</button>
+          <button class="records-button" id="openLogLookup" type="button"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> Look up log</button>
           <button class="records-button" id="openRecord" type="button"><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> Create log</button>
           <button class="records-button" id="openReports" type="button" hidden><img class="button-emoji" src="/assets/cad/emojis/87006-pen.png" alt=""> Create log</button>
+          <button class="records-button" id="openStaffLogs" type="button" hidden>All logs</button>
+          <button class="records-button" id="openStaffCommands" type="button" hidden>Game commands</button>
         </div>
         <div class="workspace">
           <aside class="incident-rail" aria-label="Active call queue">
@@ -980,7 +1055,7 @@
             <div class="panic-banner" id="panicBanner" role="alert" hidden></div>
             <div id="map" role="application" aria-label="ER:LC department map"></div>
             <div class="legend" id="navigationStatus" role="status" hidden></div>
-            <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
+            <div class="legend"><span class="legend-item"><span class="legend-dot"></span>Department unit</span><span class="legend-item"><span class="legend-dot calls"></span>Active call</span><span class="legend-item" id="staffLegend" hidden>Police: blue · Sheriff: gold · Fire: red · DOT: yellow · Civilian: green · Other: purple</span><span class="legend-note" id="updatedAt">Waiting for live position feed</span></div>
           </section>
           <aside class="detail" aria-label="Selected unit or call details">
             <div class="detail-heading"><strong id="detailHeading">Unit / call detail</strong><span id="followState">No selection</span></div>
@@ -994,16 +1069,21 @@
             <div class="records-heading"><h2 id="recordsTitle">NCIC lookup</h2><button class="records-button" id="closeRecords" type="button"><img class="button-emoji" src="/assets/cad/emojis/35075-block.png" alt=""> Close</button></div>
             <p class="records-help" id="ncicHelp">Records are shared with authorized CAD departments. In-game vehicle information identifies spawned vehicles by owner, not the current driver.</p>
             <div id="lookupView">
-              <div class="records-grid"><label class="records-field">Suspect <select id="lookupSuspect"><option value="">Select an in-game player</option></select></label></div>
-              <button class="records-button" id="lookupButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> Search NCIC</button>
+              <div class="lookup-search"><label class="records-field">Player in game <select id="lookupSuspect"><option value="">Select an in-game player</option></select></label>
+              <button class="records-button" id="lookupButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/45954-zoomglass.png" alt=""> Search NCIC</button></div>
               <div id="lookupResult"></div>
               <div class="records-tabs" id="recordTabs" hidden>
-                <button class="records-button" type="button" data-category="arrest">Arrests</button>
-                <button class="records-button" type="button" data-category="citation">Citations</button>
-                <button class="records-button" type="button" data-category="warrant">Warrants</button>
-                <button class="records-button" type="button" data-category="bolo">BOLOs</button>
+                <button class="records-button" id="category-arrest" type="button" data-category="arrest">Arrests (0)</button>
+                <button class="records-button" id="category-citation" type="button" data-category="citation">Citations (0)</button>
+                <button class="records-button" id="category-warrant" type="button" data-category="warrant">Warrants (0)</button>
+                <button class="records-button" id="category-bolo" type="button" data-category="bolo">BOLOs (0)</button>
               </div>
               <div id="recordHistory"></div>
+            </div>
+            <div id="logLookupView" hidden>
+              <p class="records-help">Enter the complete log ID. Department reports are restricted to their department and staff.</p>
+              <form id="logLookupForm" class="lookup-search"><label class="records-field">Log ID <input id="logLookupId" maxlength="11" placeholder="WRNT0000001" required></label><button class="records-button" type="submit">Find log</button></form>
+              <div class="log-lookup-result" id="logLookupResult"></div>
             </div>
             <form id="recordForm" class="records-form" hidden>
               <div class="records-grid">
@@ -1048,7 +1128,16 @@
               <h3>Recent reports</h3>
               <div id="reportHistory"></div>
             </div>
-            <div id="unitLogsView" hidden><div id="unitLogsHistory"></div></div>
+            <div id="unitLogsView" hidden><div id="unitLogsHistory"></div><button class="records-button" id="moreStaffLogs" type="button" hidden>Load more</button></div>
+            <form id="staffCommandForm" class="records-form" hidden>
+              <p class="records-help">Commands run on the game server. Check the command and target before submitting.</p>
+              <label class="records-field">Suggested command
+                <select id="staffCommandSuggestion"><option value="">Custom command</option><option value=":pm">Private message</option><option value=":kick">Kick player</option><option value=":bring">Bring player</option><option value=":teleport">Teleport player</option></select>
+              </label>
+              <label class="records-field">Player <select id="staffCommandPlayer"><option value="">No player selected</option></select></label>
+              <label class="records-field">Command <input id="staffCommand" maxlength="256" placeholder=":command arguments" required></label>
+              <div class="form-actions"><button class="records-button" id="runStaffCommand" type="submit">Run command</button></div>
+            </form>
             <p class="records-status" id="recordsStatus" role="status" aria-live="polite"></p>
           </section>
         </div>
@@ -1075,7 +1164,7 @@
     let showCalls = true;
     let hasLiveView = false;
     let pickerOpen = false;
-    const DEPARTMENT_IDS = ["cbsa", "opp", "fire", "dot"];
+    const DEPARTMENT_IDS = ["cbsa", "opp", "fire", "dot", "staff"];
     let pollTimer;
     let lastUnits = [];
     let lastCalls = [];
@@ -1087,11 +1176,13 @@
     const arrivedCalls = new Set();
     let recordsGeneration = 0;
     let roster = null;
+    let playerHeadshots = {};
     let lookupData = null;
     let lookupCategory = "arrest";
     let chosenMugshot = null;
     let activeDepartment = "";
     let riskTouched = false;
+    let staffLogOffset = 0;
     const automaticMapTransform = { x_scale: 1, x_offset: -2677.5, z_scale: -1, z_offset: 2677.5 };
     const mapTransform = automaticMapTransform;
     const errors = { auth: "", map: "", feed: "", health: "", navigation: "" };
@@ -1133,9 +1224,11 @@
     function showGate(message) {
       closeRecords();
       stopNavigation();
+      clearCallRemovals();
       app.hidden = true;
       gate.style.display = "block";
       document.body.classList.add("gate-view");
+      document.body.classList.remove("cad-view");
       byId("topbar").hidden = true;
       byId("logoutButton").hidden = true;
       byId("userChip").hidden = true;
@@ -1154,9 +1247,11 @@
     async function showDepartmentPicker(message = "") {
       closeRecords();
       stopNavigation();
+      clearCallRemovals();
       app.hidden = true;
       gate.style.display = "block";
       document.body.classList.add("gate-view");
+      document.body.classList.remove("cad-view");
       byId("topbar").hidden = true;
       byId("logoutButton").hidden = true;
       byId("userChip").hidden = true;
@@ -1204,6 +1299,7 @@
           return;
         }
         selected = null;
+        activeDepartment = "";
         showEmptyDetail();
         pickerOpen = false;
         await poll();
@@ -1370,7 +1466,7 @@
     }
     function renderUnitDetail(unit) {
       byId("detailHeading").textContent = "FIELD UNIT";
-      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div><div class="field"><dt>Unit status</dt><dd><span class="status-pill status-${unitStatus(unit)}" id="selectedStatus">${escapeHtml(statusText(unit))}</span></dd></div></dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="follow-button following" id="followButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/35075-block.png" alt=""><span class="follow-label">Stop following</span></button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> View written logs</button>`;
+      byId("detailContent").innerHTML = `<div class="profile-row"><img class="headshot" id="robloxHeadshot" src="/Ontario%20Border%20Dispatch%20Logo.jpg" alt="Roblox profile headshot"><div class="identity"><h2>${escapeHtml(unit.username)}</h2><a class="profile-link" id="robloxProfileLink" hidden target="_blank" rel="noopener noreferrer"><span id="robloxId">Roblox profile</span> ↗</a><div class="badge" id="selectedCallsign">${escapeHtml(unit.callsign)}</div></div></div><dl class="fields"><div class="field"><dt>Department</dt><dd id="selectedDepartment">${escapeHtml(unit.team)}</dd></div><div class="field"><dt>Spawned vehicle(s)</dt><dd id="selectedVehicle">${escapeHtml(unit.vehicle)}</dd></div><div class="field"><dt>Position X</dt><dd id="selectedX">${Math.round(unit.x)}</dd></div><div class="field"><dt>Position Z</dt><dd id="selectedZ">${Math.round(unit.z)}</dd></div><div class="field"><dt>Unit status</dt><dd><span class="status-pill status-${unitStatus(unit)}" id="selectedStatus">${escapeHtml(statusText(unit))}</span></dd></div></dl><div class="detail-section"><strong>Live tracking</strong>Position refreshes from ER:LC. Spawned vehicles are matched by owner, not necessarily the vehicle being driven.</div><button class="follow-button following" id="followButton" type="button"><img class="button-emoji" src="/assets/cad/emojis/35075-block.png" alt=""><span class="follow-label">Stop following</span></button><button class="records-button" id="unitLogsButton" type="button" style="width:100%;margin-top:8px"><img class="button-emoji" src="/assets/cad/emojis/401776-book.png" alt=""> View written logs</button>`;
       byId("followButton").addEventListener("click", () => setFollowing(!following));
       byId("unitLogsButton").addEventListener("click", () => openUnitLogs(unit.username));
       fetch(`/api/cad/unit-profile?username=${encodeURIComponent(unit.username)}`, { credentials: "same-origin" })
@@ -1406,7 +1502,7 @@
       callDetailSignature = signature;
       byId("detailHeading").textContent = `CALL ${call.call_number}`;
       const priority = String(call.priority || "medium").toLowerCase();
-      const button = responding
+      const button = activeDepartment === "staff" ? "" : responding
         ? '<button class="enroute-button" id="enrouteButton" type="button" disabled><img class="heading-emoji" src="/assets/cad/emojis/421266-car.png" alt="">You are responding</button>'
         : '<button class="enroute-button" id="enrouteButton" type="button"><img class="heading-emoji" src="/assets/cad/emojis/421266-car.png" alt="">Enroute</button>';
       byId("detailContent").innerHTML = `<div class="profile-row"><div class="empty-glyph" style="margin:0"><img class="glyph-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt=""></div><div class="identity"><h2>${escapeHtml(call.location)}</h2><span class="badge priority-${escapeHtml(priority)}">${escapeHtml(priority)} priority</span></div></div><dl class="fields">${field("Call number", call.call_number)}${field("Caller", call.caller)}${field("Position X", Math.round(call.x))}${field("Position Z", Math.round(call.z))}</dl><div class="detail-section"><strong>Call details</strong>${escapeHtml(call.details)}</div>${button}`;
@@ -1446,7 +1542,10 @@
       return STATUS_LABELS[status];
     }
     function unitIcon(unit) {
-      return L.divIcon({ className: "unit-icon", html: `<div class="unit-marker status-${unitStatus(unit)}">${escapeHtml(unit.callsign)}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
+      const team = String(unit.team || "").toLowerCase();
+      const category = /sheriff|provincial/.test(team) ? "opp" : /police|border|law enforcement/.test(team) ? "cbsa" : /fire|rescue|ems|medical|ambulance/.test(team) ? "fire" : /transport|\bmot\b|\bdot\b/.test(team) ? "dot" : /civilian/.test(team) ? "civilian" : "other";
+      const teamClass = activeDepartment === "staff" ? ` team-${category}` : "";
+      return L.divIcon({ className: "unit-icon", html: `<div class="unit-marker status-${unitStatus(unit)}${teamClass}">${escapeHtml(unit.callsign)}</div>`, iconSize: [0, 0], iconAnchor: [0, 0] });
     }
     function applyUnitStatus(marker, unit) {
       const element = marker.getElement()?.querySelector(".unit-marker");
@@ -1490,10 +1589,35 @@
       };
       marker.cadFrame = requestAnimationFrame(animate);
     }
-    function updateMarkers(items, registry, createMarker, visible, kind, snap = false) {
+    function clearCallRemovals() {
+      for (const [key, marker] of callMarkers) {
+        if (marker.cadRemoveTimer !== undefined) {
+          clearTimeout(marker.cadRemoveTimer);
+          map.removeLayer(marker);
+          callMarkers.delete(key);
+        }
+      }
+    }
+    function updateMarkers(items, registry, createMarker, visible, kind, snap = false, animateRemoval = false) {
       const current = new Set(items.map((item) => String(kind === "unit" ? item.username : item.call_number)));
       for (const [key, marker] of registry) {
         if (!current.has(key)) {
+          if (kind === "call" && animateRemoval && visible && map.hasLayer(marker)
+              && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+            if (marker.cadRemoveTimer === undefined) {
+              const element = marker.getElement()?.querySelector(".call-marker");
+              if (element) {
+                element.classList.add("call-removing");
+                marker.cadRemoveTimer = setTimeout(() => {
+                  map.removeLayer(marker);
+                  registry.delete(key);
+                  marker.cadRemoveTimer = undefined;
+                }, 550);
+                continue;
+              }
+            } else continue;
+          }
+          if (marker.cadRemoveTimer !== undefined) clearTimeout(marker.cadRemoveTimer);
           if (marker.cadFrame !== undefined) cancelAnimationFrame(marker.cadFrame);
           map.removeLayer(marker); registry.delete(key);
         }
@@ -1507,12 +1631,18 @@
           registry.set(key, marker);
         }
         else {
+          if (marker.cadRemoveTimer !== undefined) {
+            clearTimeout(marker.cadRemoveTimer);
+            marker.cadRemoveTimer = undefined;
+            marker.getElement()?.querySelector(".call-marker")?.classList.remove("call-removing");
+          }
           if (kind === "unit") moveUnitMarker(marker, markerPosition(item), snap);
           else marker.setLatLng(markerPosition(item));
-          if (kind === "unit" && marker.cadItem.callsign !== item.callsign) marker.setIcon(unitIcon(item));
+          if (kind === "unit" && (marker.cadItem.callsign !== item.callsign || marker.cadItem.team !== item.team || marker.cadDepartment !== activeDepartment)) marker.setIcon(unitIcon(item));
           else if (kind === "unit" && unitStatus(marker.cadItem) !== unitStatus(item)) applyUnitStatus(marker, item);
         }
         marker.cadItem = item;
+        marker.cadDepartment = activeDepartment;
         if (visible && !map.hasLayer(marker)) marker.addTo(map);
         if (!visible && map.hasLayer(marker)) map.removeLayer(marker);
         if (kind === "unit" && selected?.type === "unit" && selected.key === key) {
@@ -1599,7 +1729,7 @@
       knownPanics.clear();
       keys.forEach((key) => knownPanics.add(key));
       banner.hidden = !panics.length;
-      banner.innerHTML = panics.map((panic) => `<div class="panic-item"><img class="heading-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt=""><span>Panic · ${escapeHtml(panic.callsign)} · ${escapeHtml(panic.username)}</span><button type="button" data-panic-locate="${escapeHtml(panic.username)}">Locate</button><button type="button" data-panic-clear="${escapeHtml(panic.username)}">Clear</button></div>`).join("");
+      banner.innerHTML = panics.map((panic) => `<div class="panic-item"><img class="heading-emoji" src="/assets/cad/emojis/415550-exclamation.png" alt=""><span>Panic · ${escapeHtml(panic.callsign)} · ${escapeHtml(panic.username)}</span><button type="button" data-panic-locate="${escapeHtml(panic.username)}">Locate</button>${activeDepartment === "staff" || (panic.department && panic.department !== activeDepartment) ? "" : `<button type="button" data-panic-clear="${escapeHtml(panic.username)}">Clear</button>`}</div>`).join("");
     }
     byId("panicBanner").addEventListener("click", async (event) => {
       const target = event.target.closest ? event.target.closest("button") : event.target;
@@ -1630,14 +1760,25 @@
       lastUnits = data.units || [];
       lastCalls = data.calls || [];
       ownUsername = String(data.own_username || "");
+      const previousDepartment = activeDepartment;
       activeDepartment = DEPARTMENT_IDS.includes(data.department) ? data.department : "";
       const logo = byId("departmentLogo");
       if (activeDepartment) logo.src = `/assets/cad/${activeDepartment}.png`;
       logo.hidden = !activeDepartment;
       const serviceDepartment = ["fire", "dot"].includes(activeDepartment);
+      const staff = activeDepartment === "staff";
       byId("openNcic").hidden = serviceDepartment;
-      byId("openRecord").hidden = serviceDepartment;
+      byId("openRecord").hidden = serviceDepartment || staff;
       byId("openReports").hidden = !serviceDepartment;
+      byId("openStaffLogs").hidden = !staff;
+      byId("openStaffCommands").hidden = !staff;
+      byId("staffLegend").hidden = !staff;
+      if (activeDepartment && previousDepartment !== activeDepartment) {
+        const heading = byId("departmentHeading");
+        heading.classList.remove("entering");
+        void heading.offsetWidth;
+        heading.classList.add("entering");
+      }
       byId("departmentTitle").textContent = `${data.department_label} CAD`;
       byId("departmentEyebrow").textContent = `${data.department_label} operations desk`;
       byId("unitCount").textContent = lastUnits.length;
@@ -1647,7 +1788,8 @@
       renderIncidentQueue(lastCalls);
       renderPanics(data.panics || []);
       updateMarkers(lastUnits, unitMarkers, makeUnitMarker, showUnits, "unit");
-      updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
+      updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call", false,
+        Boolean(activeDepartment && previousDepartment === activeDepartment && data.calls_available));
       updateNavigation(data);
       if (selected?.type === "call") {
         const updatedCall = lastCalls.find((call) => String(call.call_number) === selected.key);
@@ -1702,6 +1844,7 @@
         hasLiveView = true;
         gate.style.display = "none";
         document.body.classList.remove("gate-view");
+        document.body.classList.add("cad-view");
         app.hidden = false;
         byId("topbar").hidden = false;
         showError("", "auth");
@@ -1736,6 +1879,7 @@
     byId("callsToggle").addEventListener("click", () => {
       showCalls = !showCalls;
       byId("callsToggle").setAttribute("aria-pressed", String(showCalls));
+      if (!showCalls) clearCallRemovals();
       updateMarkers(lastCalls, callMarkers, makeCallMarker, showCalls, "call");
     });
     byId("recenterButton").addEventListener("click", () => {
@@ -1802,14 +1946,28 @@
         if (changed) select.dispatchEvent(new Event("change", { bubbles: true }));
       };
       function render() {
-        label.textContent = select.selectedOptions[0]?.textContent || "";
+        const displayOption = (container, option) => {
+          container.replaceChildren();
+          if (!option) return;
+          if (option.dataset.headshot) {
+            const image = document.createElement("img");
+            image.className = "player-headshot";
+            image.src = option.dataset.headshot;
+            image.alt = "";
+            container.appendChild(image);
+          }
+          const text = document.createElement("span");
+          text.textContent = option.textContent;
+          container.appendChild(text);
+        };
+        displayOption(label, select.selectedOptions[0]);
         button.disabled = select.disabled;
         list.replaceChildren(...[...select.options].map((option, index) => {
           const item = document.createElement("div");
           item.className = "select-option";
           item.setAttribute("role", "option");
           item.setAttribute("aria-selected", String(index === select.selectedIndex));
-          item.textContent = option.textContent;
+          displayOption(item, option);
           item.addEventListener("mousedown", (event) => { event.preventDefault(); choose(index); });
           return item;
         }));
@@ -1838,6 +1996,7 @@
         } else if (event.key === "Tab") close();
       });
       document.addEventListener("click", (event) => { if (!wrap.contains(event.target)) close(); });
+      select.addEventListener("invalid", (event) => { event.preventDefault(); button.focus(); });
       new MutationObserver(render).observe(select, { childList: true, attributes: true, attributeFilter: ["disabled"] });
       select.form?.addEventListener("reset", () => setTimeout(render));
       const valueProperty = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value");
@@ -1849,11 +2008,13 @@
     function closeRecords() {
       recordsGeneration += 1;
       byId("recordsOverlay").hidden = true;
+      byId("logLookupView").hidden = true;
       byId("lookupResult").innerHTML = "";
       byId("recordHistory").innerHTML = "";
       byId("recordTabs").hidden = true;
       byId("recordsStatus").textContent = "";
       roster = null;
+      playerHeadshots = {};
       lookupData = null;
       chosenMugshot = null;
     }
@@ -1862,9 +2023,11 @@
       const generation = ++recordsGeneration;
       byId("recordsOverlay").hidden = false;
       byId("lookupView").hidden = view !== "lookup";
+      byId("logLookupView").hidden = true;
       byId("recordForm").hidden = view !== "new";
       byId("reportsView").hidden = true;
       byId("unitLogsView").hidden = true;
+      byId("staffCommandForm").hidden = true;
       byId("ncicHelp").hidden = false;
       byId("recordsTitle").textContent = view === "lookup" ? "NCIC lookup" : "Create log";
       byId("recordsStatus").textContent = "Loading in-game players…";
@@ -1877,18 +2040,23 @@
       byId("mugshotName").textContent = "No image selected";
       updateRecordFields();
       try {
-        const data = await recordsRequest("/api/cad/roster");
+        const [data, headshots] = await Promise.all([
+          recordsRequest("/api/cad/roster"),
+          recordsRequest("/api/cad/headshots").catch((error) => { showToast(error.message || "Headshots could not be loaded."); return { headshots: {} }; }),
+        ]);
         if (generation !== recordsGeneration) return;
         roster = data;
-        const options = roster.players.map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+        playerHeadshots = headshots.headshots || {};
+        const playerOption = (player) => `<option value="${escapeHtml(player.id)}" data-headshot="${escapeHtml(headshots.headshots?.[player.id] || "")}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`;
+        const options = roster.players.map(playerOption).join("");
         byId("lookupSuspect").innerHTML = `<option value="">Select an in-game player</option>${options}`;
         const civilians = roster.players
           .filter(isCivilian)
-          .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+          .map(playerOption).join("");
         byId("recordSuspect").innerHTML = `<option value="">Select a civilian</option>${civilians}`;
         byId("secondaryOfficer").innerHTML = '<option value="">None</option>' + roster.players
           .filter((player) => player.officer && player.id !== roster.own_id)
-          .map((player) => `<option value="${escapeHtml(player.id)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+          .map(playerOption).join("");
         byId("recordsStatus").textContent = "";
         updateVehicleChoices();
       } catch (error) {
@@ -1907,9 +2075,12 @@
       const generation = ++recordsGeneration;
       byId("recordsOverlay").hidden = false;
       byId("lookupView").hidden = true;
+      byId("logLookupView").hidden = true;
       byId("recordForm").hidden = true;
       byId("reportsView").hidden = true;
       byId("unitLogsView").hidden = false;
+      byId("moreStaffLogs").hidden = true;
+      byId("staffCommandForm").hidden = true;
       byId("ncicHelp").hidden = true;
       byId("recordsTitle").textContent = `Written logs · ${username}`;
       byId("unitLogsHistory").innerHTML = "";
@@ -1929,9 +2100,11 @@
       const generation = ++recordsGeneration;
       byId("recordsOverlay").hidden = false;
       byId("lookupView").hidden = true;
+      byId("logLookupView").hidden = true;
       byId("recordForm").hidden = true;
       byId("reportsView").hidden = false;
       byId("unitLogsView").hidden = true;
+      byId("staffCommandForm").hidden = true;
       byId("ncicHelp").hidden = true;
       byId("recordsTitle").textContent = "Department reports";
       byId("reportForm").reset();
@@ -1945,6 +2118,88 @@
         if (generation === recordsGeneration) byId("recordsStatus").textContent = "";
       } catch (error) {
         if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Reports could not be loaded.";
+      }
+    }
+    async function openStaffLogs() {
+      const generation = ++recordsGeneration;
+      byId("recordsOverlay").hidden = false;
+      byId("lookupView").hidden = true;
+      byId("logLookupView").hidden = true;
+      byId("recordForm").hidden = true;
+      byId("reportsView").hidden = true;
+      byId("staffCommandForm").hidden = true;
+      byId("unitLogsView").hidden = false;
+      byId("ncicHelp").hidden = true;
+      byId("recordsTitle").textContent = "All logs";
+      byId("unitLogsHistory").innerHTML = "";
+      byId("moreStaffLogs").hidden = true;
+      staffLogOffset = 0;
+      await loadStaffLogs(generation);
+    }
+    async function loadStaffLogs(generation) {
+      byId("moreStaffLogs").disabled = true;
+      byId("recordsStatus").textContent = "Loading logs…";
+      try {
+        const data = await recordsRequest(`/api/cad/staff/logs?offset=${staffLogOffset}`);
+        if (generation !== recordsGeneration) return;
+        const cards = data.records.map((record) => record.suspect ? recordCard(record, false) : reportCard(record)).join("");
+        byId("unitLogsHistory").insertAdjacentHTML("beforeend", cards || (staffLogOffset ? "" : '<p class="records-help">No logs found.</p>'));
+        staffLogOffset += data.records.length;
+        byId("moreStaffLogs").hidden = !data.has_more;
+        byId("recordsStatus").textContent = "";
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Logs could not be loaded.";
+      } finally {
+        byId("moreStaffLogs").disabled = false;
+      }
+    }
+    async function openStaffCommands() {
+      const generation = ++recordsGeneration;
+      byId("recordsOverlay").hidden = false;
+      byId("lookupView").hidden = true;
+      byId("logLookupView").hidden = true;
+      byId("recordForm").hidden = true;
+      byId("reportsView").hidden = true;
+      byId("unitLogsView").hidden = true;
+      byId("staffCommandForm").hidden = false;
+      byId("ncicHelp").hidden = true;
+      byId("recordsTitle").textContent = "Game commands";
+      byId("staffCommandForm").reset();
+      byId("recordsStatus").textContent = "Loading in-game players…";
+      try {
+        const data = await recordsRequest("/api/cad/roster");
+        if (generation !== recordsGeneration) return;
+        byId("staffCommandPlayer").innerHTML = '<option value="">No player selected</option>' +
+          data.players.map((player) => `<option value="${escapeHtml(player.username)}">${escapeHtml(player.username)} · ${escapeHtml(player.team)}</option>`).join("");
+        byId("recordsStatus").textContent = "";
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Players could not be loaded.";
+      }
+    }
+    function updateStaffCommand() {
+      const command = byId("staffCommandSuggestion").value;
+      const player = byId("staffCommandPlayer").value;
+      if (command) {
+        byId("staffCommand").value = `${command}${player ? ` ${player}` : ""}`;
+        updateTextValidity("staffCommand");
+      }
+    }
+    async function submitStaffCommand(event) {
+      event.preventDefault();
+      const command = byId("staffCommand").value.trim();
+      if (!window.confirm(`Run this game command?\n\n${command}`)) return;
+      const generation = recordsGeneration;
+      byId("runStaffCommand").disabled = true;
+      byId("recordsStatus").textContent = "Sending command…";
+      try {
+        await recordsRequest("/api/cad/staff/command", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command }),
+        });
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = "Command accepted by the game server.";
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Command could not be sent.";
+      } finally {
+        byId("runStaffCommand").disabled = false;
       }
     }
     async function submitReport(event) {
@@ -1979,6 +2234,19 @@
       byId("vehicleFields").hidden = !["citation", "bolo"].includes(type);
       byId("locationField").hidden = type !== "citation";
       byId("riskField").hidden = !["warrant", "bolo"].includes(type);
+      byId("recordCharges").required = type === "arrest";
+      byId("recordReason").required = type !== "arrest";
+      byId("recordVehicle").required = ["citation", "bolo"].includes(type);
+      byId("recordPlate").required = type === "bolo";
+      byId("recordLocation").required = type === "citation";
+      byId("vehicleConfirmed").required = ["citation", "bolo"].includes(type);
+      ["recordCharges", "recordReason", "recordVehicle", "recordPlate", "recordLocation"].forEach(updateTextValidity);
+    }
+    function updateTextValidity(id) {
+      const input = byId(id);
+      if (typeof input.setCustomValidity === "function") {
+        input.setCustomValidity(input.required && !input.value.trim() ? "This field is required." : "");
+      }
     }
     function updateVehicleChoices() {
       const player = roster?.players.find((item) => item.id === byId("recordSuspect").value);
@@ -1995,6 +2263,8 @@
       const vehicle = index === "" ? null : player?.vehicles?.[Number(index)];
       byId("recordVehicle").value = vehicle?.name || "";
       byId("recordPlate").value = vehicle?.plate || "";
+      updateTextValidity("recordVehicle");
+      updateTextValidity("recordPlate");
       byId("vehicleConfirmed").checked = false;
     }
     function suggestRisk(reason) {
@@ -2050,6 +2320,37 @@
         byId("saveRecord").disabled = false;
       }
     }
+    function openLogLookup() {
+      recordsGeneration += 1;
+      byId("recordsOverlay").hidden = false;
+      byId("lookupView").hidden = true;
+      byId("logLookupView").hidden = false;
+      byId("recordForm").hidden = true;
+      byId("reportsView").hidden = true;
+      byId("unitLogsView").hidden = true;
+      byId("staffCommandForm").hidden = true;
+      byId("ncicHelp").hidden = true;
+      byId("recordsTitle").textContent = "Look up log";
+      byId("logLookupForm").reset();
+      byId("logLookupResult").innerHTML = "";
+      byId("recordsStatus").textContent = "";
+    }
+    async function lookupLog(event) {
+      event.preventDefault();
+      const id = byId("logLookupId").value.trim().toUpperCase();
+      if (!id) { byId("recordsStatus").textContent = "Enter a log ID."; return; }
+      const generation = recordsGeneration;
+      byId("logLookupResult").innerHTML = "";
+      byId("recordsStatus").textContent = "Searching…";
+      try {
+        const data = await recordsRequest(`/api/cad/logs/${encodeURIComponent(id)}`);
+        if (generation !== recordsGeneration || byId("logLookupId").value.trim().toUpperCase() !== id) return;
+        byId("logLookupResult").innerHTML = data.record.suspect ? recordCard(data.record, false) : reportCard(data.record);
+        byId("recordsStatus").textContent = "";
+      } catch (error) {
+        if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Log lookup failed.";
+      }
+    }
     async function lookupSuspect() {
       const id = byId("lookupSuspect").value;
       if (!id) { byId("recordsStatus").textContent = "Select an in-game player."; return; }
@@ -2067,16 +2368,43 @@
         const vehicles = suspect.vehicles === null ? "Vehicle feed unavailable" : suspect.vehicles.length
           ? suspect.vehicles.map((vehicle) => [vehicle.name, vehicle.plate, vehicle.color, vehicle.texture].filter(Boolean).join(" · ")).join(", ")
           : "No spawned vehicles";
-        byId("lookupResult").innerHTML = `<div class="record-card"><strong>${escapeHtml(suspect.username)} — ${escapeHtml(data.status.replace("_", " ").toUpperCase())}</strong><p>Clear status reflects wanted stars and open CAD warrants/BOLOs only.</p><dl class="fields">${field("Roblox ID", suspect.id)}${field("Team", suspect.team)}${field("Callsign", suspect.callsign)}${field("Server permission", suspect.permission)}${field("Wanted stars", suspect.wanted_stars ?? "Unavailable")}${field("Position X", suspect.x)}${field("Position Z", suspect.z)}${field("Postal", suspect.postal)}${field("Street", suspect.street)}${field("Building", suspect.building)}${field("Spawned vehicles", vehicles)}</dl><a href="https://www.roblox.com/users/${encodeURIComponent(suspect.id)}/profile" target="_blank" rel="noopener noreferrer">Roblox profile ↗</a></div>`;
+        const headshot = playerHeadshots[suspect.id] || "/Ontario%20Border%20Dispatch%20Logo.jpg";
+        const statusClass = ["clear", "not_clear", "unknown"].includes(data.status) ? data.status : "unknown";
+        byId("lookupResult").innerHTML = `<section class="ncic-profile">
+          <div class="ncic-main">
+            <div class="ncic-identity"><img class="ncic-headshot" src="${escapeHtml(headshot)}" alt="${escapeHtml(suspect.username)} Roblox headshot">
+              <div><div class="ncic-kicker">Player overview · Roblox ${escapeHtml(suspect.id)}</div><h3>${escapeHtml(suspect.username)}</h3><span class="ncic-status ${statusClass}">${escapeHtml(data.status.replace("_", " ").toUpperCase())}</span></div></div>
+            <p class="records-help">Status reflects wanted stars and open CAD warrants/BOLOs only.</p>
+            <dl class="ncic-details">${field("Team", suspect.team)}${field("Callsign", suspect.callsign)}${field("Server permission", suspect.permission)}${field("Wanted stars", suspect.wanted_stars ?? "Unavailable")}${field("Residence", "Unavailable from ER:LC")}${field("Spawned vehicles", vehicles)}</dl>
+            <a class="profile-link" href="https://www.roblox.com/users/${encodeURIComponent(suspect.id)}/profile" target="_blank" rel="noopener noreferrer">Open Roblox profile <span aria-hidden="true">↗</span></a>
+          </div><div class="ncic-avatar"><img id="ncicAvatar" alt="${escapeHtml(suspect.username)} Roblox avatar" hidden><span id="ncicAvatarStatus">Loading Roblox avatar…</span></div>
+        </section>`;
         byId("recordTabs").hidden = false;
         byId("recordsStatus").textContent = "";
         renderHistory();
+        recordsRequest(`/api/cad/avatar/${encodeURIComponent(id)}`).then((avatar) => {
+          if (generation !== recordsGeneration || byId("lookupSuspect").value !== id || lookupData !== data) return;
+          const image = byId("ncicAvatar");
+          image.onerror = () => { image.hidden = true; byId("ncicAvatarStatus").textContent = "Roblox avatar image unavailable."; };
+          image.src = avatar.avatar_url;
+          image.hidden = false;
+          byId("ncicAvatarStatus").textContent = "Roblox avatar";
+        }).catch((error) => {
+          if (generation === recordsGeneration && byId("lookupSuspect").value === id && lookupData === data) {
+            byId("ncicAvatarStatus").textContent = error.message || "Roblox avatar unavailable.";
+          }
+        });
       } catch (error) {
         if (generation === recordsGeneration) byId("recordsStatus").textContent = error.message || "Lookup failed.";
       }
     }
     function renderHistory() {
-      byId("recordTabs").querySelectorAll("button").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.category === lookupCategory)));
+      const labels = { arrest: "Arrests", citation: "Citations", warrant: "Warrants", bolo: "BOLOs" };
+      Object.entries(labels).forEach(([category, label]) => {
+        const button = byId(`category-${category}`);
+        button.textContent = `${label} (${lookupData.records.filter((record) => record.type === category).length})`;
+        button.setAttribute("aria-pressed", String(category === lookupCategory));
+      });
       const records = lookupData.records.filter((record) => record.type === lookupCategory);
       byId("recordHistory").innerHTML = records.length ? records.map((record) => recordCard(record, true)).join("") : '<p class="records-help">No records in this category.</p>';
       byId("recordHistory").querySelectorAll(".close-record").forEach((button) => {
@@ -2102,14 +2430,29 @@
           <strong>${escapeHtml(record.id)} · ${escapeHtml(record.type.toUpperCase())}${record.type === "warrant" || record.type === "bolo" ? ` · ${record.active ? "OPEN" : "CLOSED"}` : ""}</strong>
           <p>Date: ${escapeHtml(record.created_at)}\n${record.type === "arrest" ? "Primary arresting officer" : "Logging officer"}: ${escapeHtml(record.officer.username)}${record.officer.callsign ? ` (${escapeHtml(record.officer.callsign)})` : ""}\nDepartment: ${escapeHtml(record.department)}${record.closed_at ? `\nClosed: ${escapeHtml(record.closed_at)} by ${escapeHtml(record.closed_by)}` : ""}</p>
           <p>${record.charges ? `Charges: ${escapeHtml(record.charges)}` : `Reason: ${escapeHtml(record.reason)}`}${record.secondary_officer ? `\nSecondary officer: ${escapeHtml(record.secondary_officer.username)}` : ""}${record.risk ? `\nRisk: ${escapeHtml(record.risk)}` : ""}${record.vehicle ? `\nVehicle: ${escapeHtml(record.vehicle)} · Plate: ${escapeHtml(record.plate || "Unavailable")}` : ""}${record.location ? `\nLocation: ${escapeHtml(record.location)}` : ""}</p>
-          <p>At filing: ${escapeHtml(suspect.username)} · Roblox ${escapeHtml(suspect.id)} · ${escapeHtml(suspect.team)}\nWanted stars: ${escapeHtml(suspect.wanted_stars ?? "Unavailable")} · Postal: ${escapeHtml(suspect.postal || "Unavailable")} · Street: ${escapeHtml(suspect.street || "Unavailable")} · Building: ${escapeHtml(suspect.building || "Unavailable")}\nPosition: ${escapeHtml(suspect.x ?? "Unavailable")}, ${escapeHtml(suspect.z ?? "Unavailable")}\nSpawned vehicles: ${escapeHtml(snapshotVehicles)}</p>
+          <p>At filing: ${escapeHtml(suspect.username)} · Roblox ${escapeHtml(suspect.id)} · ${escapeHtml(suspect.team)}\nWanted stars: ${escapeHtml(suspect.wanted_stars ?? "Unavailable")}\nSpawned vehicles: ${escapeHtml(snapshotVehicles)}</p>
           ${record.has_mugshot ? `<img src="/api/cad/records/${encodeURIComponent(record.id)}/mugshot" alt="Mugshot for ${escapeHtml(suspect.username)}">` : ""}
           ${canClose && record.active ? `<button type="button" class="records-button close-record" data-id="${escapeHtml(record.id)}">Close ${escapeHtml(record.type)}</button>` : ""}
         </article>`;
     }
     byId("openNcic").addEventListener("click", () => openRecords("lookup"));
+    byId("openLogLookup").addEventListener("click", openLogLookup);
+    byId("logLookupForm").addEventListener("submit", lookupLog);
     byId("openRecord").addEventListener("click", () => openRecords("new"));
     byId("openReports").addEventListener("click", openReports);
+    byId("openStaffLogs").addEventListener("click", openStaffLogs);
+    byId("moreStaffLogs").addEventListener("click", () => loadStaffLogs(recordsGeneration));
+    byId("openStaffCommands").addEventListener("click", openStaffCommands);
+    byId("staffCommandSuggestion").addEventListener("change", updateStaffCommand);
+    byId("staffCommandPlayer").addEventListener("change", updateStaffCommand);
+    byId("staffCommandForm").addEventListener("submit", submitStaffCommand);
+    ["recordForm", "reportForm", "staffCommandForm"].forEach((id) => {
+      byId(id).addEventListener("invalid", () => byId(id).classList.add("attempted"), true);
+      byId(id).addEventListener("reset", () => byId(id).classList.remove("attempted"));
+    });
+    ["recordCharges", "recordReason", "recordVehicle", "recordPlate", "recordLocation", "reportLocation", "reportDetails", "staffCommand"].forEach((id) => {
+      byId(id).addEventListener("input", () => updateTextValidity(id));
+    });
     byId("reportForm").addEventListener("submit", submitReport);
     byId("closeRecords").addEventListener("click", closeRecords);
     byId("lookupButton").addEventListener("click", lookupSuspect);
@@ -2121,9 +2464,11 @@
     byId("recordReason").addEventListener("input", () => { if (!riskTouched) byId("recordRisk").value = suggestRisk(byId("recordReason").value); });
     byId("recordRisk").addEventListener("change", () => { riskTouched = true; });
     byId("mugshotFile").addEventListener("change", () => setMugshot(byId("mugshotFile").files[0]));
-    byId("mugshotDrop").addEventListener("dragover", (event) => event.preventDefault());
+    byId("mugshotDrop").addEventListener("dragover", (event) => { event.preventDefault(); byId("mugshotDrop").classList.add("dragging"); });
+    byId("mugshotDrop").addEventListener("dragleave", () => byId("mugshotDrop").classList.remove("dragging"));
     byId("mugshotDrop").addEventListener("drop", (event) => {
       event.preventDefault();
+      byId("mugshotDrop").classList.remove("dragging");
       if (event.dataTransfer.files.length !== 1) { setMugshot(null); byId("recordsStatus").textContent = "Drop exactly one image."; return; }
       setMugshot(event.dataTransfer.files[0]);
     });

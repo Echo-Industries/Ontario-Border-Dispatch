@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -52,6 +53,7 @@ DEPARTMENTS = {
     "opp": {"label": "Ontario Provincial Patrol"},
     "fire": {"label": "Ontario Border Fire Service"},
     "dot": {"label": "Ontario Border Department of Transportation"},
+    "staff": {"label": "Staff"},
 }
 
 
@@ -377,7 +379,7 @@ async def cad_roster(request):
     _, roster, error = await records_roster(request)
     if error is not None:
         return error
-    return web.json_response(roster, headers={"Cache-Control": "no-store"})
+    return web.json_response({**roster, "players": [cad_records.without_player_location(player) for player in roster["players"]]}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_unit_logs(request):
@@ -389,15 +391,109 @@ async def cad_unit_logs(request):
         return web.json_response({"error": "Choose a unit."}, status=400, headers={"Cache-Control": "no-store"})
     unit = next((player for player in roster["players"]
                  if player["username"].strip().casefold() == username
-                 and player.get("cad_department") == session["department"]), None)
+                 and (session["department"] == "staff"
+                      or player.get("cad_department") == session["department"]
+                      or (session["department"] == "cbsa" and player.get("cad_department") == "opp"))), None)
     if not unit:
         return web.json_response({"error": "That unit is no longer active in this department."}, status=404, headers={"Cache-Control": "no-store"})
     try:
-        records = await asyncio.to_thread(cad_records.author_history, CAD_DATA_DIR, unit["id"], session["department"])
+        records = await asyncio.to_thread(cad_records.author_history, CAD_DATA_DIR, unit["id"], unit.get("cad_department"))
     except (OSError, sqlite3.Error):
         logger.exception("CAD unit log lookup failed")
         return web.json_response({"error": "Record storage is unavailable."}, status=503, headers={"Cache-Control": "no-store"})
     return web.json_response({"unit": unit["username"], "records": records}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_staff_logs(request):
+    session, _, error = await records_roster(request)
+    if error is not None:
+        return error
+    if session["department"] != "staff":
+        return web.json_response({"error": "Staff access is required."}, status=403)
+    offset = request.query.get("offset", "0")
+    if not offset.isdecimal() or len(offset) > 9:
+        return web.json_response({"error": "Invalid log page."}, status=400)
+    try:
+        records, has_more = await asyncio.to_thread(cad_records.recent_logs, CAD_DATA_DIR, int(offset))
+    except (OSError, sqlite3.Error):
+        logger.exception("Staff log lookup failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    return web.json_response({"records": records, "has_more": has_more}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_headshots(request):
+    session, error = department_session(request)
+    if error is not None:
+        return error
+    return await proxy_api(request, "/api/internal/cad/headshots", {"discord_id": session["id"], "department": session["department"]})
+
+
+async def cad_avatar(request):
+    _, roster, error = await records_roster(request)
+    if error is not None:
+        return error
+    player_id = request.match_info["player_id"]
+    if not player_id.isdecimal() or not any(player["id"] == player_id for player in roster["players"]):
+        return web.json_response({"error": "That player is no longer in game."}, status=404)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8)) as client:
+            async with client.get("https://thumbnails.roblox.com/v1/users/avatar", params={
+                "userIds": player_id, "size": "420x420", "format": "Png", "isCircular": "false"
+            }) as response:
+                if response.status != 200:
+                    logger.warning("Roblox avatar request returned HTTP %s", response.status)
+                    return web.json_response({"error": "Roblox avatar is unavailable."}, status=503)
+                result = await response.json(content_type=None)
+        items = result.get("data") if isinstance(result, dict) else None
+        item = next((entry for entry in items or [] if isinstance(entry, dict)
+                     and str(entry.get("targetId")) == player_id and entry.get("state") == "Completed"), None)
+        url = item.get("imageUrl") if item else None
+        parsed = urlsplit(url) if isinstance(url, str) else None
+        if not parsed or parsed.scheme != "https" or not parsed.hostname or not (
+            parsed.hostname == "rbxcdn.com" or parsed.hostname.endswith(".rbxcdn.com")
+        ):
+            return web.json_response({"error": "Roblox avatar is not available yet."}, status=503)
+        return web.json_response({"avatar_url": url}, headers={"Cache-Control": "private, max-age=60"})
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        logger.exception("Roblox avatar request failed")
+        return web.json_response({"error": "Roblox avatar is unavailable."}, status=503)
+
+
+async def cad_log_lookup(request):
+    session, _, error = await records_roster(request)
+    if error is not None:
+        return error
+    log_id = request.match_info["log_id"].upper()
+    if not re.fullmatch(r"[A-Z]{4}[0-9]{7}", log_id):
+        return web.json_response({"error": "Enter a complete log ID, such as WRNT0000001."}, status=400)
+    try:
+        record = await asyncio.to_thread(cad_records.lookup_log, CAD_DATA_DIR, log_id, session["department"])
+    except (OSError, sqlite3.Error):
+        logger.exception("CAD log lookup failed")
+        return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    if record is None:
+        return web.json_response({"error": "Log not found or not available to this department."}, status=404)
+    return web.json_response({"record": record}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_staff_command(request):
+    session, error = department_session(request)
+    if error is not None:
+        return error
+    if session["department"] != "staff":
+        return web.json_response({"error": "Staff access is required."}, status=403)
+    if request.content_type != "application/json":
+        return web.json_response({"error": "Commands must be submitted as JSON."}, status=415)
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        return web.json_response({"error": "Invalid command request."}, status=400)
+    command = body.get("command") if isinstance(body, dict) else None
+    if not isinstance(command, str) or not command.strip() or len(command) > 256:
+        return web.json_response({"error": "Enter a command of at most 256 characters."}, status=400)
+    return await proxy_api(request, "/api/internal/cad/command", {
+        "discord_id": session["id"], "department": "staff", "command": command.strip()
+    })
 
 
 async def cad_ncic(request):
@@ -413,6 +509,8 @@ async def cad_ncic(request):
     except (OSError, sqlite3.Error):
         logger.exception("CAD record lookup failed")
         return web.json_response({"error": "Record storage is unavailable."}, status=503)
+    records = [{**record, "suspect": cad_records.without_player_location(record["suspect"])} for record in records]
+    suspect = cad_records.without_player_location(suspect)
     active = any(record["active"] for record in records)
     stars = suspect["wanted_stars"]
     status = "not_clear" if active or (stars is not None and stars > 0) else ("unknown" if stars is None else "clear")
@@ -579,7 +677,7 @@ async def cad_panic_clear(request):
 @web.middleware
 async def cad_error_middleware(request, handler):
     try:
-        if (request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path in {"/api/cad/map-calibration", "/api/cad/reports", "/api/cad/enroute", "/api/cad/panic/clear"})) or (request.method == "DELETE" and request.path == "/api/cad/map-calibration"):
+        if (request.method == "POST" and (request.path.startswith("/api/cad/records") or request.path in {"/api/cad/map-calibration", "/api/cad/reports", "/api/cad/enroute", "/api/cad/panic/clear", "/api/cad/staff/command"})) or (request.method == "DELETE" and request.path == "/api/cad/map-calibration"):
             origin = request.headers.get("Origin")
             if origin:
                 parsed = urlsplit(origin)
@@ -628,6 +726,11 @@ def create_app():
     app.router.add_post("/api/cad/panic/clear", cad_panic_clear)
     app.router.add_get("/api/cad/unit-profile", cad_unit_profile)
     app.router.add_get("/api/cad/unit-logs", cad_unit_logs)
+    app.router.add_get("/api/cad/staff/logs", cad_staff_logs)
+    app.router.add_post("/api/cad/staff/command", cad_staff_command)
+    app.router.add_get("/api/cad/headshots", cad_headshots)
+    app.router.add_get("/api/cad/avatar/{player_id}", cad_avatar)
+    app.router.add_get("/api/cad/logs/{log_id}", cad_log_lookup)
     app.router.add_get("/api/cad/roster", cad_roster)
     app.router.add_get("/api/cad/ncic/{suspect_id}", cad_ncic)
     app.router.add_post("/api/cad/records", cad_create_record)

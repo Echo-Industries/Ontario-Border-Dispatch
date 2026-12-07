@@ -89,6 +89,7 @@ CAD_DEPARTMENTS = {
     "opp": {"label": "Ontario Provincial Patrol", "role_id": os.getenv("CAD_OPP_ROLE_ID", os.getenv("CAD_POLICE_ROLE_ID", ""))},
     "fire": {"label": "Ontario Border Fire Service", "role_id": os.getenv("CAD_FIRE_ROLE_ID", "")},
     "dot": {"label": "Ontario Border Department of Transportation", "role_id": os.getenv("CAD_DOT_ROLE_ID", "")},
+    "staff": {"label": "Staff", "role_id": os.getenv("CAD_STAFF_ROLE_ID", "")},
 }
 CAD_GUILD_ID = os.getenv("CAD_GUILD_ID", "")
 CAD_CLIENT_ID = os.getenv("DISCORD_CLIENT_ID", "")
@@ -1316,7 +1317,12 @@ class MainBot(commands.Bot):
         tracked_numbers = {
             str(t["call_number"])
             for t in self.tracked_calls.values()
-            if t.get("call_number") and not t.get("completed")
+            if t.get("call_number") and not t.get("completed") and not t.get("cad_only")
+        }
+        cad_only_numbers = {
+            str(t["call_number"])
+            for t in self.tracked_calls.values()
+            if t.get("call_number") and not t.get("completed") and t.get("cad_only")
         }
         live_numbers = {
             str(call["CallNumber"])
@@ -1330,11 +1336,11 @@ class MainBot(commands.Bot):
             if not isinstance(call, dict) or call.get("CallNumber") is None:
                 continue
             number = str(call["CallNumber"])
-            if number in self.seen_call_numbers or number in tracked_numbers:
+            if number in tracked_numbers or (number in self.seen_call_numbers and number not in cad_only_numbers):
                 self.seen_call_numbers.add(number)
                 self.call_first_seen.pop(number, None)
                 continue
-            if not self._calls_baselined or any(matches_erlc_call(t, call) for t in pending):
+            if number not in cad_only_numbers and (not self._calls_baselined or any(matches_erlc_call(t, call) for t in pending)):
                 # Open at startup, or the webhook copy is tracked and the matcher will attach the number.
                 self.seen_call_numbers.add(number)
                 continue
@@ -2283,8 +2289,8 @@ def matches_erlc_call(tracked: dict, live_call: dict) -> bool:
         return False
 
     caller_id = str(tracked.get("caller") or "").split(":")[-1]
-    live_caller_id = str(live_call.get("Caller") or "")
-    return not caller_id.isdecimal() or caller_id == live_caller_id
+    live_caller_id = str(live_call.get("Caller") or "").split(":")[-1]
+    return not caller_id.isdecimal() or not live_caller_id.isdecimal() or caller_id == live_caller_id
 
 
 async def handle_enroute_click(interaction: discord.Interaction, tracking_id: str):
@@ -2394,6 +2400,19 @@ def cad_department_for_player_team(team: str):
     return None
 
 
+def cad_can_see_player(department, team):
+    player_department = cad_department_for_player_team(team)
+    return department == "staff" or player_department == department or (
+        department == "cbsa" and player_department == "opp"
+    )
+
+
+def cad_on_department_team(department, team):
+    if department == "staff":
+        return "sheriff" in str(team or "").strip().lower()
+    return cad_department_for_player_team(team) == department
+
+
 def department_for_player_team(team: str):
     normalized = str(team or "").strip().lower()
     if any(term in normalized for term in ("police", "sheriff", "law enforcement")):
@@ -2453,16 +2472,16 @@ def call_information_text(tracked: dict) -> str:
         for department in tracked.get("departments", [])
     )
     lines = [
-        f"### <:phonecall:1568426067620798526> 911 Dispatch — {department_label}",
+        f"## <:phonecall:1568426067620798526> 911 Dispatch\n-# {department_label}",
     ]
     if tracked.get("call_number"):
-        lines.append(f"**Call #:** {tracked['call_number']}")
+        lines.append(f"**Incident**　#{tracked['call_number']}  ·  **Priority**　{tracked['priority'].upper()}")
+    else:
+        lines.append(f"**Priority**　{tracked['priority'].upper()}")
     lines.extend([
-        f"**Priority:** {tracked['priority'].upper()}",
-        f"**Caller:** {tracked['caller']}",
-        f"**Location:** {tracked['location']}",
-        f"**Details:** {tracked['details']}",
-        f"**Received:** <t:{int(tracked['created_at'])}:F>",
+        f"**Location**\n{tracked['location']}",
+        f"**Caller**　{tracked['caller']}  ·  **Received**　<t:{int(tracked['created_at'])}:R>",
+        f"**Details**\n{tracked['details']}",
     ])
     if tracked.get("completed"):
         lines.append(f"**Status:** {tracked.get('completion_reason', 'Call completed.')}")
@@ -2493,13 +2512,12 @@ class CallDispatchView(discord.ui.LayoutView):
                 f"~~{line}~~" if line else line
                 for line in responder_text.splitlines()
             )
-        children = [discord.ui.TextDisplay(call_text)]
-        if not tracked.get("completed"):
-            children.append(discord.ui.ActionRow(EnrouteButton(tracking_id)))
-        children.extend([
+        children = [discord.ui.TextDisplay(call_text),
             discord.ui.Separator(spacing=discord.SeparatorSpacing.large),
             discord.ui.TextDisplay(responder_text),
-        ])
+        ]
+        if not tracked.get("completed"):
+            children.extend([discord.ui.Separator(), discord.ui.ActionRow(EnrouteButton(tracking_id))])
         priority_colors = {
             "low": discord.Color.green(),
             "medium": discord.Color.yellow(),
@@ -2552,10 +2570,9 @@ async def handle_911_event(payload: dict, event_ref=None):
     call_number = payload.get("CallNumber")
     call_number = str(call_number) if call_number is not None else None
     # Only active calls block a CallNumber; a completed call must not swallow a later call that reuses the number.
-    if call_number and any(
-        str(t.get("call_number")) == call_number and not t.get("completed")
-        for t in main_bot.tracked_calls.values()
-    ):
+    existing = next(((tid, t) for tid, t in main_bot.tracked_calls.items()
+                     if call_number and str(t.get("call_number")) == call_number and not t.get("completed")), None)
+    if existing and not existing[1].get("cad_only"):
         logger.warning("Duplicate active call ignored: event_ref=%s call_number=%s", event_ref, call_number)
         return
     department_value = payload.get("Department") or payload.get("Team") or "police"
@@ -2595,8 +2612,20 @@ async def handle_911_event(payload: dict, event_ref=None):
             department_value,
         )
         departments = ["police"]
+    if not existing and not call_number:
+        normalized_call = {**payload, "Description": payload.get("Details") or payload.get("Description"),
+                           "PositionDescriptor": payload.get("Location") or payload.get("PositionDescriptor")}
+        candidates = [(tid, t) for tid, t in main_bot.tracked_calls.items()
+                      if t.get("cad_only") and not t.get("completed")
+                      and any(dept in t.get("departments", []) for dept in departments)
+                      and matches_erlc_call(t, normalized_call)]
+        if len(candidates) == 1:
+            existing = candidates[0]
+        elif len(candidates) > 1:
+            logger.warning("Ambiguous CAD calls for webhook; waiting for numbered polling: event_ref=%s", event_ref)
+            return
     dept_label = " / ".join(dept.upper() for dept in departments)
-    tracking_id = uuid.uuid4().hex
+    tracking_id = existing[0] if existing else uuid.uuid4().hex
     logger.info(
         "911 call accepted: event_ref=%s tracking_id=%s call_number=%s departments=%s priority=%s",
         event_ref,
@@ -2605,7 +2634,7 @@ async def handle_911_event(payload: dict, event_ref=None):
         dept_label,
         priority,
     )
-    tracked = {
+    tracked = existing[1] if existing else {
         "call_number": call_number,
         "departments": departments,
         "priority": priority,
@@ -2620,6 +2649,10 @@ async def handle_911_event(payload: dict, event_ref=None):
         "messages": [],
         "completed": False,
     }
+    if existing:
+        tracked["cad_only"] = False
+        departments = tracked["departments"]
+        call_number = tracked["call_number"]
     main_bot.tracked_calls[tracking_id] = tracked
     main_bot.registered_call_views.add(tracking_id)
     if call_number:
@@ -2696,7 +2729,7 @@ async def handle_911_event(payload: dict, event_ref=None):
                 key,
                 channel.id,
             )
-    if not tracked["messages"]:
+    if not tracked["messages"] and not tracked["responders"]:
         logger.error(
             "911 call was not posted to any channel; removing untracked call: event_ref=%s tracking_id=%s",
             event_ref,
@@ -2704,6 +2737,9 @@ async def handle_911_event(payload: dict, event_ref=None):
         )
         main_bot.tracked_calls.pop(tracking_id, None)
         main_bot.registered_call_views.discard(tracking_id)
+        save_dispatch_calls(main_bot.tracked_calls)
+    elif not tracked["messages"]:
+        logger.error("911 call could not be posted; preserving CAD responders: tracking_id=%s", tracking_id)
         save_dispatch_calls(main_bot.tracked_calls)
     if not ERLC_SERVER_KEY:
         logger.error("Live call status cannot be synchronized: ERLC_SERVER_KEY is not configured")
@@ -2846,7 +2882,7 @@ async def cad_login(request):
     return response
 
 
-async def cad_guild_roles(discord_id, force=False):
+async def cad_guild_roles(discord_id, force=False, allow_fallback=True):
     now = time.monotonic()
     cached = _cad_member_roles.get(str(discord_id))
     if not force and cached and now - cached[0] < CAD_ROLE_CACHE_TTL:
@@ -2872,7 +2908,7 @@ async def cad_guild_roles(discord_id, force=False):
         except (aiohttp.ClientError, asyncio.TimeoutError):
             logger.exception("CAD guild-member check failed")
 
-        if CAD_GUILD_ID.isdecimal() and str(discord_id).isdecimal():
+        if allow_fallback and CAD_GUILD_ID.isdecimal() and str(discord_id).isdecimal():
             guild = main_bot.get_guild(int(CAD_GUILD_ID))
             guild_member = guild.get_member(int(discord_id)) if guild else None
             if guild_member is not None:
@@ -3177,7 +3213,7 @@ async def cad_internal_authorize(request):
     if not config["role_id"].isdecimal():
         return web.json_response({"error": f"{config['label']} CAD role is not configured on the API service.",
                                   "code": "department_unconfigured"}, status=503, headers={"Cache-Control": "no-store"})
-    roles = await cad_guild_roles(discord_id)
+    roles = await cad_guild_roles(discord_id, force=True, allow_fallback=False) if department == "staff" else await cad_guild_roles(discord_id)
     if roles is None:
         return cad_json_error("Discord membership could not be checked.", 503)
     if config["role_id"] not in roles:
@@ -3187,7 +3223,7 @@ async def cad_internal_authorize(request):
         return cad_json_error("ER:LC is unavailable.", 503)
     players = snapshot[0]
     own_player = await resolve_linked_player(discord_id, players)
-    if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
+    if not own_player or not cad_on_department_team(department, own_player.get("Team")):
         return cad_json_error("Join your linked account to your department in ER:LC.", 403)
     return web.json_response({"authorized": True, "own_username": parse_player_name(own_player)}, headers={"Cache-Control": "no-store"})
 
@@ -3311,7 +3347,7 @@ async def cad_internal_live(request):
     units = []
     unit_players = []
     for player in players:
-        if cad_department_for_player_team(player.get("Team")) != department:
+        if not cad_can_see_player(department, player.get("Team")):
             continue
         location = player.get("Location")
         if not isinstance(location, dict):
@@ -3330,7 +3366,7 @@ async def cad_internal_live(request):
             and normalize_player_name(vehicle.get("Owner")) == normalize_player_name(parse_player_name(player))
         ]
         vehicle = ", ".join(owned) if owned else ("No spawned vehicle found" if vehicles is not None else "Vehicle feed unavailable")
-        units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": vehicle, "x": x, "z": z})
+        units.append({"username": parse_player_name(player), "callsign": clean_field(player.get("Callsign"), parse_player_name(player) if department == "staff" else "No callsign", 64), "team": clean_field(player.get("Team"), CAD_DEPARTMENTS[department]["label"], 64), "vehicle": vehicle, "x": x, "z": z})
         unit_players.append(player)
 
     calls = []
@@ -3344,7 +3380,7 @@ async def cad_internal_live(request):
         unit["status"], unit["call_number"] = cad_unit_status(player, (unit["x"], unit["z"]), enroute_units)
         panic = _cad_panics.get(normalize_player_name(unit["username"]))
         if panic:
-            panics.append({"username": unit["username"], "callsign": unit["callsign"], "x": unit["x"], "z": unit["z"], "at": panic["at"]})
+            panics.append({"username": unit["username"], "callsign": unit["callsign"], "department": panic["department"], "x": unit["x"], "z": unit["z"], "at": panic["at"]})
     for call in live_calls:
         if not isinstance(call, dict) or call.get("CallNumber") is None:
             continue
@@ -3360,13 +3396,13 @@ async def cad_internal_live(request):
             continue
         call_department = department_for_player_team(call.get("Department") or call.get("Team") or "")
         dispatch_department = "police" if department in {"cbsa", "opp"} else department
-        if call_department != dispatch_department:
+        if department != "staff" and call_department != dispatch_department:
             continue
         seen.add(number)
         calls.append({"call_number": number, "priority": classify_call_priority(call, str(call.get("Description") or "")), "caller": clean_field(call.get("Caller"), "Unknown Caller", 256), "location": clean_field(call.get("PositionDescriptor"), "Unknown Location", 256), "details": clean_field(call.get("Description"), "No details provided", 1024), "x": x, "z": z, "created_at": time.time()})
     for tracked in main_bot.tracked_calls.values():
         dispatch_department = "police" if department in {"cbsa", "opp"} else department
-        if tracked.get("completed") or dispatch_department not in tracked.get("departments", []) or str(tracked.get("call_number") or "") in seen:
+        if tracked.get("completed") or (department != "staff" and dispatch_department not in tracked.get("departments", [])) or str(tracked.get("call_number") or "") in seen:
             continue
         position = tracked.get("call_position")
         if not isinstance(position, (list, tuple)) or len(position) < 2:
@@ -3414,6 +3450,7 @@ async def cad_internal_live(request):
     return web.json_response({"department": department, "department_label": CAD_DEPARTMENTS[department]["label"],
                               "own_username": parse_player_name(own_player), "navigation": navigation,
                               "navigation_error": "Live call status is unavailable." if navigation and not _cad_emergency_snapshot["available"] else None,
+                              "calls_available": _cad_emergency_snapshot["available"],
                               "units": units, "calls": calls, "panics": panics, "updated_at": time.time()}, headers={"Cache-Control": "no-store"})
 
 
@@ -3430,23 +3467,64 @@ async def cad_internal_enroute(request):
     auth, error = await cad_internal_authorize_detailed(payload)
     if error is not None:
         return error
-    department, own_player, _players, _calls = auth
+    department, own_player, _players, live_calls = auth
     dispatch_department = "police" if department in {"cbsa", "opp"} else department
     discord_id = str(payload["discord_id"])
     found = next(((tid, item) for tid, item in main_bot.tracked_calls.items()
                   if not item.get("completed") and str(item.get("call_number") or "") == call_number
                   and dispatch_department in item.get("departments", [])), None)
-    if found is None:
-        return cad_json_error("This call is no longer active or is not assigned to your department.", 404)
-    tracking_id, tracked = found
-    if discord_id in tracked["responders"]:
-        return cad_json_error("You are already listed as responding to this call.", 409)
     callsign = str(own_player.get("Callsign") or "").strip()
     if not callsign:
         return cad_json_error("Set an in-game callsign before responding to calls.", 400)
+    created = False
+    attached = False
+    if found is None:
+        if not _cad_emergency_snapshot["available"]:
+            return cad_json_error("Live call status is unavailable. Please try again.", 503)
+        matching_live_calls = [call for call in live_calls if isinstance(call, dict)
+                               and str(call.get("CallNumber") or "") == call_number
+                               and department_for_player_team(call.get("Department") or call.get("Team") or "") == dispatch_department]
+        if not matching_live_calls:
+            return cad_json_error("This call is no longer active or is not assigned to your department.", 404)
+        if len(matching_live_calls) > 1:
+            return cad_json_error("Multiple live calls have this number. Please try again after dispatch updates.", 409)
+        live_call = matching_live_calls[0]
+        matches = [(tid, item) for tid, item in main_bot.tracked_calls.items()
+                   if not item.get("completed") and not item.get("call_number")
+                   and dispatch_department in item.get("departments", []) and matches_erlc_call(item, live_call)]
+        if len(matches) > 1:
+            return cad_json_error("Multiple dispatch records match this call. Try again after dispatch updates.", 409)
+        if matches:
+            found = matches[0]
+            found[1]["call_number"] = call_number
+            attached = True
+        else:
+            tracking_id = uuid.uuid4().hex
+            tracked = {
+                "call_number": call_number, "departments": [dispatch_department],
+                "priority": classify_call_priority(live_call, str(live_call.get("Description") or "")),
+                "caller": clean_field(live_call.get("Caller"), "Unknown Caller", 256),
+                "location": clean_field(live_call.get("PositionDescriptor"), "Unknown Location", 256),
+                "details": clean_field(live_call.get("Description"), "No details provided", 1024),
+                "call_position": live_call.get("Position"), "created_at": time.time(),
+                "observed_active": True, "responders": {}, "message_refs": [], "messages": [],
+                "completed": False, "cad_only": True,
+            }
+            main_bot.tracked_calls[tracking_id] = tracked
+            found = (tracking_id, tracked)
+            created = True
+    tracking_id, tracked = found
+    if discord_id in tracked["responders"]:
+        if attached:
+            tracked["call_number"] = None
+        return cad_json_error("You are already listed as responding to this call.", 409)
     tracked["responders"][discord_id] = {"callsign": callsign[:64], "department": dispatch_department, "on_scene": False, "at": time.time()}
     if not save_dispatch_calls(main_bot.tracked_calls):
         tracked["responders"].pop(discord_id, None)
+        if created:
+            main_bot.tracked_calls.pop(tracking_id, None)
+        elif attached:
+            tracked["call_number"] = None
         return cad_json_error("Your response status could not be saved. Please try again.", 500)
     await main_bot.refresh_call_messages(tracking_id)
     return web.json_response({"ok": True, "call_number": call_number, "callsign": callsign}, headers={"Cache-Control": "no-store"})
@@ -3470,13 +3548,13 @@ async def cad_internal_panic_clear(request):
     return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
-async def cad_internal_authorize_detailed(payload):
+async def cad_internal_authorize_detailed(payload, force_roles=False):
     discord_id = str(payload.get("discord_id") or "")
     department = str(payload.get("department") or "").casefold()
     config = CAD_DEPARTMENTS.get(department)
     if not discord_id or not config or not config["role_id"].isdecimal():
         return None, cad_json_error("Invalid CAD authorization payload or department configuration.", 400)
-    roles = await cad_guild_roles(discord_id)
+    roles = await cad_guild_roles(discord_id, force=True, allow_fallback=False) if force_roles else await cad_guild_roles(discord_id)
     if roles is None:
         return None, cad_json_error("Discord membership could not be checked.", 503)
     if config["role_id"] not in roles:
@@ -3486,7 +3564,7 @@ async def cad_internal_authorize_detailed(payload):
         return None, cad_json_error("ER:LC is unavailable.", 503)
     players, emergency_calls = snapshot
     own_player = await resolve_linked_player(discord_id, players)
-    if not own_player or cad_department_for_player_team(own_player.get("Team")) != department:
+    if not own_player or not cad_on_department_team(department, own_player.get("Team")):
         return None, cad_json_error("Join your linked account to your department in ER:LC.", 403)
     return (department, own_player, players, emergency_calls), None
 
@@ -3505,7 +3583,7 @@ async def cad_internal_roster(request):
         return cad_json_error("Invalid CAD roster payload.", 400)
     if not isinstance(payload, dict):
         return cad_json_error("Invalid CAD roster payload.", 400)
-    auth, error = await cad_internal_authorize_detailed(payload)
+    auth, error = await cad_internal_authorize_detailed(payload, force_roles=True) if payload.get("department") == "staff" else await cad_internal_authorize_detailed(payload)
     if error is not None:
         return error
     _, own_player, players, _ = auth
@@ -3517,14 +3595,6 @@ async def cad_internal_roster(request):
         username, player_id = parse_player_name(player), parse_player_id(player)
         if not username or not player_id.isdecimal():
             continue
-        location = player.get("Location")
-        location = location if isinstance(location, dict) else {}
-        try:
-            x, z = float(location["LocationX"]), float(location["LocationZ"])
-            if not all(math.isfinite(value) for value in (x, z)):
-                x = z = None
-        except (KeyError, TypeError, ValueError):
-            x = z = None
         stars = player.get("WantedStars")
         if not isinstance(stars, int) or isinstance(stars, bool) or stars < 0:
             stars = None
@@ -3546,15 +3616,75 @@ async def cad_internal_roster(request):
             "callsign": clean_field(player.get("Callsign"), "", 64),
             "wanted_stars": stars,
             "permission": clean_field(player.get("Permission"), "Unknown", 64),
-            "x": x,
-            "z": z,
-            "postal": clean_field(location.get("PostalCode"), "", 32),
-            "street": clean_field(location.get("StreetName"), "", 128),
-            "building": clean_field(location.get("BuildingNumber"), "", 32),
             "vehicles": owned,
             "officer": cad_department_for_player_team(player.get("Team")) in {"cbsa", "opp"},
         })
     return web.json_response({"players": roster, "own_id": parse_player_id(own_player)}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_headshots(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return cad_json_error("Invalid CAD headshot request.", 400)
+    if not isinstance(payload, dict):
+        return cad_json_error("Invalid CAD headshot request.", 400)
+    auth, error = await cad_internal_authorize_detailed(payload)
+    if error is not None:
+        return error
+    ids = list(dict.fromkeys(parse_player_id(player) for player in auth[2] if isinstance(player, dict) and parse_player_id(player).isdecimal()))
+    headshots = {}
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as client:
+            for start in range(0, len(ids), 100):
+                async with client.get("https://thumbnails.roblox.com/v1/users/avatar-headshot", params={
+                    "userIds": ",".join(ids[start:start + 100]), "size": "150x150",
+                    "format": "Png", "isCircular": "false",
+                }) as response:
+                    if response.status != 200:
+                        logger.warning("Roblox headshot request returned HTTP %s", response.status)
+                        return cad_json_error("Roblox headshots are unavailable.", 503)
+                    result = await response.json(content_type=None)
+                    for item in result.get("data", []):
+                        image = _safe_roblox_image_url(item.get("imageUrl"))
+                        if image and str(item.get("targetId")) in ids:
+                            headshots[str(item["targetId"])] = image
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        logger.exception("Roblox headshot request failed")
+        return cad_json_error("Roblox headshots are unavailable.", 503)
+    return web.json_response({"headshots": headshots}, headers={"Cache-Control": "no-store"})
+
+
+async def cad_internal_command(request):
+    if not CAD_API_KEY or not hmac.compare_digest(request.headers.get("X-CAD-API-Key", ""), CAD_API_KEY):
+        return cad_json_error("Invalid CAD service credentials.", 401)
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError):
+        return cad_json_error("Invalid command request.", 400)
+    if not isinstance(payload, dict) or payload.get("department") != "staff":
+        return cad_json_error("Staff access is required.", 403)
+    auth, error = await cad_internal_authorize_detailed(payload, force_roles=True)
+    if error is not None:
+        return error
+    command = payload.get("command")
+    if not isinstance(command, str) or not command.startswith(":") or len(command) > 256 or "\n" in command or "\r" in command:
+        return cad_json_error("Enter one game command beginning with : (maximum 256 characters).", 400)
+    if not ERLC_SERVER_KEY:
+        return cad_json_error("Game commands are not configured.", 503)
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as client:
+            async with client.post(f"{ERLC_API_URL}/command", headers={"server-key": ERLC_SERVER_KEY}, json={"command": command}) as response:
+                if response.status != 200:
+                    logger.warning("Staff game command rejected: discord_id=%s status=%s", payload["discord_id"], response.status)
+                    return cad_json_error(f"Game command was rejected (HTTP {response.status}).", 502)
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        logger.exception("Staff game command request failed: discord_id=%s", payload["discord_id"])
+        return cad_json_error("Game command service is unavailable; the result is unknown.", 503)
+    logger.info("Staff game command submitted: discord_id=%s command=%r", payload["discord_id"], command.split()[0])
+    return web.json_response({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 async def cad_internal_unit_profile(request):
@@ -3573,7 +3703,7 @@ async def cad_internal_unit_profile(request):
     live_unit = next((
         p for p in players
         if normalize_player_name(parse_player_name(p)) == normalize_player_name(username)
-        and cad_department_for_player_team(p.get("Team")) == department
+        and cad_can_see_player(department, p.get("Team"))
     ), None)
     if not live_unit:
         return cad_json_error("That unit is no longer active in this department.", 404)
@@ -3602,6 +3732,8 @@ async def start_webhook_server():
     app.router.add_post("/api/internal/cad/enroute", cad_internal_enroute)
     app.router.add_post("/api/internal/cad/panic-clear", cad_internal_panic_clear)
     app.router.add_post("/api/internal/cad/roster", cad_internal_roster)
+    app.router.add_post("/api/internal/cad/headshots", cad_internal_headshots)
+    app.router.add_post("/api/internal/cad/command", cad_internal_command)
     app.router.add_post("/api/internal/cad/unit-profile", cad_internal_unit_profile)
     app.router.add_post("/erlc-webhook", handle_erlc_webhook)
 

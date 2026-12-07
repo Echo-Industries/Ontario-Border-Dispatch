@@ -18,6 +18,11 @@ REPORT_TYPES = {
     "dot": {"assistance": "ASST", "maintenance": "MNTN"},
 }
 MAX_IMAGE_BYTES = 2 * 1024 * 1024
+PLAYER_LOCATION_FIELDS = {"x", "z", "postal", "street", "building"}
+
+
+def without_player_location(player):
+    return {key: value for key, value in player.items() if key not in PLAYER_LOCATION_FIELDS}
 
 
 class RecordError(ValueError):
@@ -71,7 +76,7 @@ def prepare_record(data, roster, own_id, department):
     if str(suspect.get("team", "")).strip().casefold() != "civilian":
         raise RecordError("Logs can only be created for civilians, not department members.")
     record = {
-        "type": kind, "suspect_id": suspect["id"], "suspect": suspect,
+        "type": kind, "suspect_id": suspect["id"], "suspect": without_player_location(suspect),
         "officer": {"id": officer["id"], "username": officer["username"], "callsign": officer["callsign"]},
         "department": department, "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -161,6 +166,24 @@ def history(data_dir, suspect_id):
     ]
 
 
+def lookup_log(data_dir, log_id, department):
+    with connect(data_dir) as db:
+        row = db.execute(
+            "SELECT id, active, data, image IS NOT NULL, closed_at, closed_by FROM records WHERE id = ?",
+            (log_id,),
+        ).fetchone()
+        if row:
+            record_id, active, data, has_image, closed_at, closed_by = row
+            return {**json.loads(data), "id": record_id, "active": bool(active),
+                    "has_mugshot": bool(has_image), "closed_at": closed_at, "closed_by": closed_by}
+        if department == "staff":
+            report = db.execute("SELECT data FROM department_reports WHERE id = ?", (log_id,)).fetchone()
+        else:
+            report = db.execute("SELECT data FROM department_reports WHERE id = ? AND department = ?",
+                                (log_id, department)).fetchone()
+        return json.loads(report[0]) if report else None
+
+
 def author_history(data_dir, officer_id, department):
     with connect(data_dir) as db:
         rows = db.execute(
@@ -180,6 +203,24 @@ def author_history(data_dir, officer_id, department):
     ]
     records.extend(json.loads(row[0]) for row in reports)
     return sorted(records, key=lambda record: (record["created_at"], record["id"]), reverse=True)
+
+
+def recent_logs(data_dir, offset=0):
+    with connect(data_dir) as db:
+        rows = db.execute(
+            "SELECT id, active, data, has_image, closed_at, closed_by, is_report FROM ("
+            "SELECT id, created_at, active, data, image IS NOT NULL AS has_image, closed_at, closed_by, 0 AS is_report FROM records "
+            "UNION ALL SELECT id, created_at, 0, data, 0, NULL, NULL, 1 FROM department_reports"
+            ") ORDER BY created_at DESC, id DESC LIMIT 101 OFFSET ?", (offset,)
+        ).fetchall()
+    records = []
+    for record_id, active, data, has_image, closed_at, closed_by, is_report in rows[:100]:
+        record = json.loads(data)
+        if not is_report:
+            record.update(id=record_id, active=bool(active), has_mugshot=bool(has_image),
+                          closed_at=closed_at, closed_by=closed_by)
+        records.append(record)
+    return records, len(rows) > 100
 
 
 def close(data_dir, record_id, officer):
